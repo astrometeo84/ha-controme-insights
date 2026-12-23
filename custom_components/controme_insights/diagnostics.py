@@ -6,14 +6,16 @@ shape with data is unknown, so nobody knows what would have to be redacted.
 
 Host, username and password are removed from the entry and from all text values; sensor IDs, MACs
 and IP addresses are replaced by ``aiocontrome.redact`` in one call over options, info, data and
-raw answers, so the same sensor gets the same placeholder in all of them.
+raw answers, so the same sensor gets the same placeholder in all of them. The error texts of the
+coordinators are redacted one by one, their placeholders are numbered separately.
 
 Room names are replaced by ``Raum <ID>`` and the house name by ``REDACTED`` in all text values
 except FPS formulas, dict keys stay. All other names and texts stay readable apart from these
 names in them: floor, scene, gateway and FPS names, sensor descriptions, FPS texts. Known limits,
 these stay readable too: compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for
 "Gästezimmer"), names of digits and separators only ("10/30"), names no room has any more (e.g. in
-the name of an FPS block), and encoded or cut names in error texts (``K\\u00fcche``, ``Schlafz…``).
+the name of an FPS block), encoded or cut names in error texts (``K\\u00fcche``, ``Schlafz…``), and
+names in parts of the raw answers whose shape with data is unknown (e.g. ``regelungs``).
 """
 
 from __future__ import annotations
@@ -36,12 +38,7 @@ from .coordinator import ContromeConfigEntry, ContromeCoordinator, ContromeRunti
 
 TO_REDACT = {CONF_HOST, CONF_USERNAME, CONF_PASSWORD}
 RAW_ENDPOINTS = ("info", "temps", "outs", "room_details", "upcomingoffsets", "fps")
-RAW_ROOMS = {
-    "temps": ("raeume", "name"),
-    "outs": ("raeume", "name"),
-    "room_details": ("rooms", "roomName"),
-}
-"""Endpoint → key of the rooms of a floor, key of the room name."""
+_INVALID_JSON = re.compile(r"(Invalid JSON from \S+): .*", re.DOTALL)
 
 
 async def async_get_config_entry_diagnostics(
@@ -228,23 +225,37 @@ def _known_rooms(data: ContromeRuntimeData) -> Iterator[tuple[int, str]]:
         yield from ((room.id, room.name) for room in data.room_details.data)
 
 
-def _raw_floors(answer: Any) -> Iterator[dict[str, Any]]:
-    """Floors of a raw answer; anything of an unexpected type is skipped."""
-    if isinstance(answer, list):
-        yield from (floor for floor in answer if isinstance(floor, dict))
+def _raw_rooms(node: Any) -> Iterator[tuple[dict[str, Any], str]]:
+    """Rooms with a name field anywhere in raw answers, and the key of that field.
+
+    Searched at any depth, as an answer the parsers reject may have an unexpected shape:
+    ``roomName`` always names a room, ``name`` only directly in ``raeume`` (a list, a dict by ID
+    or a single room).
+    """
+    if isinstance(node, list):
+        for item in node:
+            yield from _raw_rooms(item)
+    elif isinstance(node, dict):
+        if "roomName" in node:
+            yield node, "roomName"
+        rooms = node.get("raeume")
+        if isinstance(rooms, dict):
+            rooms = [rooms] if "name" in rooms else list(rooms.values())
+        if isinstance(rooms, list):
+            yield from (
+                (room, "name") for room in rooms if isinstance(room, dict) and "name" in room
+            )
+        for item in node.values():
+            yield from _raw_rooms(item)
 
 
-def _raw_rooms(raw: Mapping[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
-    """Rooms with a name field in the raw answers, and the key of that field."""
-    for endpoint, (rooms_key, name_key) in RAW_ROOMS.items():
-        for floor in _raw_floors(raw[endpoint]):
-            rooms = floor.get(rooms_key)
-            if isinstance(rooms, list):
-                yield from (
-                    (room, name_key)
-                    for room in rooms
-                    if isinstance(room, dict) and name_key in room
-                )
+def _raw_houses(node: Any) -> Iterator[dict[str, Any]]:
+    """Objects with a house name anywhere in raw answers."""
+    if isinstance(node, dict) and "hausname" in node:
+        yield node
+    if isinstance(node, dict | list):
+        for item in node.values() if isinstance(node, dict) else node:
+            yield from _raw_houses(item)
 
 
 def _raw_room_id(room: Mapping[str, Any]) -> int | None:
@@ -252,18 +263,18 @@ def _raw_room_id(room: Mapping[str, Any]) -> int | None:
     return room_id if isinstance(room_id, int) and not isinstance(room_id, bool) else None
 
 
-def _raw_room_names(raw: Mapping[str, Any]) -> Iterator[tuple[int, str]]:
+def _raw_room_names(raw: dict[str, Any]) -> Iterator[tuple[int, str]]:
     """Room IDs and names of the raw answers, also of those the parsers reject."""
     for room, key in _raw_rooms(raw):
         if (room_id := _raw_room_id(room)) is not None and isinstance(room[key], str):
             yield room_id, room[key]
 
 
-def _raw_other_names(raw: Mapping[str, Any]) -> Iterator[str]:
+def _raw_other_names(raw: dict[str, Any]) -> Iterator[str]:
     """House names and names of rooms without a valid ID."""
-    for floor in _raw_floors(raw["temps"]):
-        if isinstance(floor.get("hausname"), str):
-            yield floor["hausname"]
+    for house in _raw_houses(raw):
+        if isinstance(house["hausname"], str):
+            yield house["hausname"]
     for room, key in _raw_rooms(raw):
         if _raw_room_id(room) is None and isinstance(room[key], str):
             yield room[key]
@@ -276,9 +287,8 @@ def _hidden_name(name: Any) -> Any:
 
 def _set_raw_name_fields(raw: dict[str, Any]) -> None:
     """Name fields of the raw answers: rooms after their own ID, without a valid one hidden."""
-    for floor in _raw_floors(raw["temps"]):
-        if "hausname" in floor:
-            floor["hausname"] = _hidden_name(floor["hausname"])
+    for house in _raw_houses(raw):
+        house["hausname"] = _hidden_name(house["hausname"])
     for room, key in _raw_rooms(raw):
         room_id = _raw_room_id(room)
         room[key] = _hidden_name(room[key]) if room_id is None else f"Raum {room_id}"
@@ -300,7 +310,11 @@ def _set_name_fields(data: dict[str, Any], house: House | None) -> None:
 
 
 def _error_text(error: BaseException) -> str:
-    return f"{type(error).__name__}: {error}"
+    """Type and text of an error, without the start of an answer that is no valid JSON.
+
+    ``aiocontrome`` quotes it, but it may contain names that nobody can collect from it.
+    """
+    return _INVALID_JSON.sub(r"\1 (answer omitted)", f"{type(error).__name__}: {error}")
 
 
 def _status(

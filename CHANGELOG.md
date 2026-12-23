@@ -20,8 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   info, status per coordinator (last success, last error without host or credentials) and the
   data of all coordinators. Sensor IDs, MACs and IP addresses are replaced by
   `aiocontrome.redact()`, room names by `Raum <ID>` (whole words, also with transcribed umlauts;
-  compounds, short forms, former names, names of digits and separators only, and encoded or
-  cut names in error texts are not recognized). The house name is redacted by the same rules.
+  compounds, short forms, former names, names of digits and separators only, encoded or cut
+  names in error texts, and names in parts of the raw answers that were always empty so far are not
+  recognized). The house name is redacted by the same rules.
 - Diagnostics: raw answers of `info/`, `temps/`, `outs/`, `room_details/`, `upcomingoffsets/` and
   `fps/`, requested only for the download and redacted like the rest, with the same sensor
   placeholders. A failed request is shown as an error, the others continue. `vtr/` and

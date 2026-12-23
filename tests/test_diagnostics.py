@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import dataclasses
 import html
@@ -17,6 +18,7 @@ import pytest
 from aiocontrome import (
     REDACTED,
     ContromeAuthError,
+    ContromeClient,
     ContromeConnectionError,
     ContromeError,
     ContromeResponseError,
@@ -27,6 +29,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -35,6 +38,7 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
 )
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.controme_insights.const import (
@@ -59,6 +63,7 @@ from .conftest import (
     SYSTEM_SENSORS,
     TEST_PASSWORD,
     TEST_USER,
+    TZ,
     assert_no_credentials,
     load_fixture,
 )
@@ -577,6 +582,24 @@ async def test_raw_answers_are_requested_only_for_the_download(
     assert mock_client.get_raw.await_count == 2 * len(endpoints)
 
 
+async def test_raw_answers_are_requested_one_after_the_other(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    running: list[str] = []
+
+    async def get_raw(endpoint: str) -> Any:
+        running.append(endpoint)
+        await asyncio.sleep(0)
+        assert running == [endpoint]
+        running.clear()
+        return []
+
+    mock_client.get_raw.side_effect = get_raw
+    diagnostics = await _diagnostics(hass, config_entry)
+    # A failed assertion above would be shown as an error here.
+    assert diagnostics["raw"] == {name: [] for name in RAW_FIXTURES}
+
+
 async def test_raw_answers_show_keys_the_parser_drops(
     hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
 ) -> None:
@@ -673,6 +696,29 @@ async def test_no_credentials_in_raw_answers(hass: HomeAssistant, mock_client: M
     assert diagnostics["info"]["hardware"] == clean
 
 
+async def test_no_credentials_in_options_and_data(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    text = f"{TEST_USER} {TEST_PASSWORD} {HOST}"
+    gateways = [{"name": text, "floors": [1], "type": "position"}]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=ENTRY_DATA,
+        options={**ENTRY_OPTIONS, CONF_GATEWAYS: gateways},
+        unique_id=BASE_URL,
+    )
+    fps = mock_client.get_fps.return_value
+    mock_client.get_fps.return_value = {
+        **fps,
+        64: dataclasses.replace(fps[64], name=text),
+    }
+    diagnostics = await _diagnostics(hass, entry)
+    _assert_redacted(diagnostics)
+    clean = " ".join([REDACTED] * 3)
+    assert diagnostics["entry"]["options"][CONF_GATEWAYS][0]["name"] == clean
+    assert diagnostics["data"]["fps"]["64"]["name"] == clean
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -721,6 +767,77 @@ async def test_no_room_names_if_all_parsers_fail(
     assert len(diagnostics["raw"]["temps"]) == 4
     assert diagnostics["raw"]["fps"]["66"]["name"] == "WP überheizen Raum 23"
     assert _leaks(diagnostics, _fixture_room_names()) == []
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        pytest.param(lambda floors: {"data": floors}, id="object"),
+        pytest.param(lambda floors: {"1": {"floors": floors}}, id="nested"),
+        pytest.param(
+            lambda floors: (
+                {
+                    key: [room for floor in floors for room in floor.get(key, [])]
+                    for key in ("raeume", "rooms")
+                }
+                | {"hausname": floors[0].get("hausname")}
+            ),
+            id="single_floor",
+        ),
+        pytest.param(
+            lambda floors: [
+                {**f, "raeume": {str(room["id"]): room for room in f["raeume"]}}
+                if "raeume" in f
+                else f
+                for f in floors
+            ],
+            id="rooms_by_id",
+        ),
+        pytest.param(
+            lambda floors: [
+                {**f, "raeume": room} for f in floors for room in f.get("raeume", f.get("rooms"))
+            ],
+            id="single_room",
+        ),
+    ],
+)
+async def test_no_names_from_raw_answers_of_another_shape(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    config_entry: MockConfigEntry,
+    wrap: Callable[[Any], Any],
+) -> None:
+    for method in ("get_house", "get_outputs", "get_room_details"):
+        getattr(mock_client, method).side_effect = ContromeResponseError("unexpected shape")
+    answers = {name: load_fixture(RAW_FIXTURES[name]) for name in ("temps", "outs", "room_details")}
+    answers["temps"][0]["hausname"] = "Müller"
+    wrapped = {name: wrap(answer) for name, answer in answers.items()}
+    _raw_answers(mock_client, **wrapped, info={"hw": "mueller_rl"})
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert diagnostics["raw"]["info"] == {"hw": f"{REDACTED}_rl"}
+    # Only rooms are named after an ID, not the sensors in them.
+    assert "**onewire_temperature_1**" in json.dumps(diagnostics["raw"]["temps"])
+    assert _leaks(diagnostics, _fixture_room_names() | {"Müller"}) == []
+
+
+async def test_answer_that_is_no_json_is_not_quoted(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    # With the real client, to notice another wording of its error text.
+    url = f"{BASE_URL}/get/json/v1/1/temps/"
+    aioclient_mock.get(url, text='[{"hausname": "Müller: x",\n "raeume": [{"name": "Sauna"')
+    client = ContromeClient(async_get_clientsession(hass), HOST, house_id=1, timezone=TZ)
+    with pytest.raises(ContromeResponseError, match="Müller"):
+        await client.get_raw("temps")
+    mock_client.get_house.side_effect = client.get_house
+    mock_client.get_raw.side_effect = client.get_raw
+    diagnostics = await _diagnostics(hass, config_entry)
+    text = f"Invalid JSON from {REDACTED}/get/json/v1/1/temps/ (answer omitted)"
+    assert diagnostics["raw"]["temps"] == {"error": f"ContromeResponseError: {text}"}
+    assert diagnostics["coordinators"]["temps"]["last_exception"] == f"UpdateFailed: {text}"
 
 
 @pytest.mark.parametrize("source", ["temps", "outs", "room_details"])
@@ -842,18 +959,45 @@ async def test_error_counters(
     assert [status["error_count"] for status in others] == [0, 0, 0, 0]
 
 
+async def test_cancellation_is_passed_on_and_not_counted(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    await _diagnostics(hass, config_entry)
+    fps = config_entry.runtime_data.fps
+    started = asyncio.Event()
+
+    async def hang(*_: Any) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    mock_client.get_fps.side_effect = hang
+    mock_client.get_raw.side_effect = hang
+    for work in (fps.async_refresh(), async_get_config_entry_diagnostics(hass, config_entry)):
+        started.clear()
+        task = asyncio.ensure_future(work)
+        await started.wait()
+        task.cancel()
+        # The timeout ends the test if a cancellation is swallowed and the next request hangs.
+        await asyncio.wait([task], timeout=1)
+        assert task.cancelled()
+    assert (fps.error_count, fps.consecutive_errors, fps.last_error_time) == (0, 0, None)
+
+
 # --- failed setup ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("method", "source"), [("get_house", "temps"), ("get_outputs", "outs")])
 async def test_download_after_failed_setup_and_recovery(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_client: MagicMock,
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    method: str,
+    source: str,
 ) -> None:
     assert await async_setup_component(hass, "diagnostics", {})
-    mock_client.get_house.side_effect = ContromeResponseError("temps/: unexpected shape")
+    getattr(mock_client, method).side_effect = ContromeResponseError("unexpected shape")
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -864,19 +1008,19 @@ async def test_download_after_failed_setup_and_recovery(
     _assert_redacted(diagnostics)
     assert _leaks(diagnostics, _fixture_room_names()) == []
     assert len(diagnostics["raw"]["temps"]) == 4
-    assert diagnostics["data"] == dict.fromkeys(diagnostics["coordinators"])
-    status = diagnostics["coordinators"]["temps"]
-    assert status["last_exception"] == "UpdateFailed: temps/: unexpected shape"
+    assert diagnostics["data"][source] is None
+    status = diagnostics["coordinators"][source]
+    assert status["last_exception"] == "UpdateFailed: unexpected shape"
     assert (status["error_count"], status["consecutive_errors"]) == (1, 1)
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
     # Home Assistant's own retry.
-    mock_client.get_house.side_effect = None
+    getattr(mock_client, method).side_effect = None
     freezer.tick(60)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert config_entry.state is ConfigEntryState.LOADED
     assert config_entry.runtime_data is not failed
     diagnostics = await async_get_config_entry_diagnostics(hass, config_entry)
-    assert diagnostics["data"]["temps"]["floors"]
-    assert diagnostics["coordinators"]["temps"]["error_count"] == 0
+    assert diagnostics["data"][source]
+    assert diagnostics["coordinators"][source]["error_count"] == 0

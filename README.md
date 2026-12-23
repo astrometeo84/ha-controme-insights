@@ -40,8 +40,9 @@ Not affiliated with Controme GmbH. License: GPL-3.0.
   sensor IDs, MACs and IP addresses by placeholders. Floor, scene, gateway and FPS names, sensor
   descriptions and FPS texts stay readable apart from room and house names in them. Some names are
   not recognized: former names (e.g. in an FPS name), short forms (`gaeste_rl` for "Gästezimmer"),
-  compounds ("Badheizung" for "Bad"), names of digits and separators only ("10/30"), and encoded
-  or cut names in error texts. Have a quick look through the file before you share it.
+  compounds ("Badheizung" for "Bad"), names of digits and separators only ("10/30"), encoded or
+  cut names in error texts, and names in parts of the raw answers that were always empty so far.
+  Have a quick look through the file before you share it.
 - The download also contains the raw answers of `info/`, `temps/`, `outs/`, `room_details/`,
   `upcomingoffsets/` and `fps/`, redacted in the same way. They are requested (read-only) at that
   moment, so the download can take about a minute if the Mini-Server does not answer. `vtr/` and
