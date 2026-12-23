@@ -436,10 +436,11 @@ Antwortauszug im Fehlertext, denn daraus lassen sich keine Namen sammeln. Namens
 Fließtext „Raum <ID>“, wenn eine andere Quelle die ID kennt).
 Weitere bekannte Grenzen: **kodierte oder abgeschnittene Namen in Fehlertexten** (`K\u00fcche`,
 „Schlafz…“) und **unbekannte Namen in Teilen, die bisher nur leer aufgezeichnet sind** (`regelungs` in
-`upcomingoffsets`, `variables_details.sensors` in `fps`, `heatingLoops`, `sensors` und `unassignedReturnSensors` in `room_details`), werden nicht
-erkannt. IDs, MACs, IP-Adressen und bekannte Namen werden auch dort ersetzt. Dasselbe gilt für Namen, die
+`upcomingoffsets`, `variables_details.sensors` in `fps`, `heatingLoops`, `sensors` und
+`unassignedReturnSensors` in `room_details`), werden nicht erkannt. Ebenso wenig erkannt werden Namen, die
 keine Quelle kennt, im Antwortauszug eines HTTP-Fehlers (`HTTP 500: …`) und in Antworten, deren Räume nicht
-an `raeume` oder `roomName` zu erkennen sind.
+an `raeume` oder `roomName` zu erkennen sind. IDs, MACs, IP-Adressen und bekannte Namen werden überall
+ersetzt.
 **Fehlerzähler** je Coordinator: `error_count` (seit dem Laden des Eintrags), `consecutive_errors`
 (Erfolg setzt auf 0) und `last_error_time` (UTC, bleibt nach einem Erfolg stehen). Jeder gescheiterte
 Abruf zählt, auch Auth-Fehler und unerwartete Ausnahmen, ein Abbruch nicht.
