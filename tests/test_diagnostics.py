@@ -820,6 +820,40 @@ async def test_no_names_from_raw_answers_of_another_shape(
     assert _leaks(diagnostics, _fixture_room_names() | {"Müller"}) == []
 
 
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        pytest.param(
+            [{"raeume": {"99": {"id": 99, "name": "Sauna"}}}],
+            [{"raeume": {"99": {"id": 99, "name": "Raum 99"}}}],
+            id="rooms_by_id",
+        ),
+        pytest.param(
+            [{"raeume": {"id": 99, "name": "Sauna"}}],
+            [{"raeume": {"id": 99, "name": "Raum 99"}}],
+            id="single_room",
+        ),
+        pytest.param(
+            {"x": {"id": 99, "roomName": "Sauna"}},
+            {"x": {"id": 99, "roomName": "Raum 99"}},
+            id="room_name_anywhere",
+        ),
+    ],
+)
+async def test_unknown_room_in_raw_answer_of_another_shape(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    config_entry: MockConfigEntry,
+    answer: Any,
+    expected: Any,
+) -> None:
+    # No other source knows the room, so none can hide that this one is not searched.
+    _raw_answers(mock_client, temps=answer, info={"hw": "sauna_rl"})
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert diagnostics["raw"]["temps"] == expected
+    assert diagnostics["raw"]["info"] == {"hw": "Raum 99_rl"}
+
+
 async def test_answer_that_is_no_json_is_not_quoted(
     hass: HomeAssistant,
     mock_client: MagicMock,
@@ -967,8 +1001,10 @@ async def test_cancellation_is_passed_on_and_not_counted(
     started = asyncio.Event()
 
     async def hang(*_: Any) -> None:
-        started.set()
-        await asyncio.Event().wait()
+        # Only the first request hangs: a swallowed cancellation fails the test, not blocks it.
+        if not started.is_set():
+            started.set()
+            await asyncio.Event().wait()
 
     mock_client.get_fps.side_effect = hang
     mock_client.get_raw.side_effect = hang
@@ -977,8 +1013,7 @@ async def test_cancellation_is_passed_on_and_not_counted(
         task = asyncio.ensure_future(work)
         await started.wait()
         task.cancel()
-        # The timeout ends the test if a cancellation is swallowed and the next request hangs.
-        await asyncio.wait([task], timeout=1)
+        await asyncio.wait([task])
         assert task.cancelled()
     assert (fps.error_count, fps.consecutive_errors, fps.last_error_time) == (0, 0, None)
 

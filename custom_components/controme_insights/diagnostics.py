@@ -15,7 +15,7 @@ names in them: floor, scene, gateway and FPS names, sensor descriptions, FPS tex
 these stay readable too: compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for
 "Gästezimmer"), names of digits and separators only ("10/30"), names no room has any more (e.g. in
 the name of an FPS block), encoded or cut names in error texts (``K\\u00fcche``, ``Schlafz…``), and
-names in parts of the raw answers whose shape with data is unknown (e.g. ``regelungs``).
+names no source knows (in raw answers of unknown shape, e.g. ``regelungs``, or in HTTP errors).
 """
 
 from __future__ import annotations
