@@ -17,6 +17,10 @@ PLATFORMS: list[Platform] = []
 
 async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> bool:
     """Set up Controme Insights from a config entry."""
+    # A failed attempt leaves its runtime data behind (see below), and Home Assistant removes them
+    # only when a loaded entry is unloaded: never keep a client with an old address or password.
+    if hasattr(entry, "runtime_data"):
+        del entry.runtime_data
     client = ContromeClient(
         async_get_clientsession(hass),
         entry.data[CONF_HOST],
@@ -55,6 +59,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
             hass, entry, name="fps", interval=SLOW_INTERVAL, fetch=client.get_fps
         ),
     )
+    # Before the first refresh: the diagnostics must work if a required source fails below, e.g.
+    # because its answer cannot be parsed. Whether the entry is loaded tells only ``entry.state``.
+    entry.runtime_data = data
     # Required sources: without them setup fails and is retried.
     await data.house.async_config_entry_first_refresh()
     await data.outputs.async_config_entry_first_refresh()
@@ -62,7 +69,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
     for optional in (data.room_details, data.upcoming, data.fps):
         await optional.async_refresh()
 
-    entry.runtime_data = data
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
