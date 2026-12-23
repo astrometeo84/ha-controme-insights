@@ -4,11 +4,12 @@ Host, username and password are removed from the entry; sensor IDs, MACs and IP 
 replaced by ``aiocontrome.redact`` in one call over options, info and data, so the same sensor
 gets the same placeholder everywhere. Error texts additionally lose host and credentials.
 
-Room names are replaced by ``Raum <ID>`` in all text values except FPS formulas, dict keys stay.
-All other names and texts stay readable apart from room names in them: house, floor, scene, gateway
-and FPS names, sensor descriptions, FPS texts. Known limits, these stay readable too:
-compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for "Gästezimmer"), plain
-numbers as room names and names no room has any more (e.g. in the name of an FPS block).
+Room names are replaced by ``Raum <ID>`` and the house name by ``REDACTED`` in all text values
+except FPS formulas, dict keys stay. All other names and texts stay readable apart from these
+names in them: floor, scene, gateway and FPS names, sensor descriptions, FPS texts. Known limits,
+these stay readable too: compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for
+"Gästezimmer"), plain numbers as names and names no room has any more (e.g. in the name of an FPS
+block).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from datetime import datetime
 from typing import Any, ClassVar
 from urllib.parse import quote, quote_plus
 
-from aiocontrome import REDACTED, SensorConnection, redact
+from aiocontrome import REDACTED, House, SensorConnection, redact
 from aiocontrome.client import basic_auth_header
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
@@ -45,9 +46,10 @@ async def async_get_config_entry_diagnostics(
         "fps": data.fps,
     }
     scrub = _Scrubber(entry, data.client.base_url)
-    room_names = _RoomNames(_known_rooms(data))
-    # Room names last: they could otherwise change sensor IDs before ``redact`` finds them.
-    redacted = room_names.value(
+    house = data.house.data
+    names = _Names(_known_rooms(data), () if house is None else (house.name,))
+    # Names last: they could otherwise change sensor IDs before ``redact`` finds them.
+    redacted = names.value(
         redact(
             {
                 "options": dict(entry.options),
@@ -56,7 +58,7 @@ async def async_get_config_entry_diagnostics(
             }
         )
     )
-    _set_room_name_fields(redacted["data"])
+    _set_name_fields(redacted["data"], house)
     return {
         "entry": {
             "title": REDACTED,
@@ -66,8 +68,7 @@ async def async_get_config_entry_diagnostics(
         },
         "info": redacted["info"],
         "coordinators": {
-            name: _status(coordinator, scrub, room_names)
-            for name, coordinator in coordinators.items()
+            name: _status(coordinator, scrub, names) for name, coordinator in coordinators.items()
         },
         "data": redacted["data"],
     }
@@ -104,16 +105,17 @@ class _Scrubber:
         return cleaned
 
 
-class _RoomNames:
+class _Names:
     """Replaces room names in texts by ``Raum <ID>``, or ``Raum <ID>/<ID>`` if rooms share a name.
 
-    Takes ``(room ID, name)`` pairs and works on any JSON-like data, so raw responses can use it
-    as well. Names match as whole words, ignoring case; every character except letters and digits
-    separates words, also ``_`` (``bad_rl``). Umlauts and ß match their transcriptions and vice
-    versa, and the separators inside a name match any others (``bad_wc_rl`` for "Bad/WC"). Longer
-    names win. Blank names are skipped, and so are plain numbers, which would hit timestamps.
-    Never changed: placeholders of ``redact``, FPS variables with a room ID (``raum_23_soll``) and
-    FPS formulas (a room "Max" would break ``max(...)``).
+    House names become ``REDACTED``; a room of the same name wins. Takes ``(room ID, name)`` pairs
+    and house names and works on any JSON-like data, so raw responses can use it as well.
+    Names match as whole words, ignoring case; every character except letters and digits
+    separates words, also ``_`` (``bad_rl``). Umlauts and ß match their transcriptions and
+    vice versa, and the separators inside a name match any others (``bad_wc_rl`` for
+    "Bad/WC"). Longer names win. Blank names are skipped, and so are plain numbers, which
+    would hit timestamps. Never changed: placeholders of ``redact``, FPS variables with a room
+    ID (``raum_23_soll``) and FPS formulas (a room "Max" would break ``max(...)``).
     """
 
     _TRANSCRIPTIONS: ClassVar[dict[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
@@ -124,17 +126,18 @@ class _RoomNames:
     )
     _UNCHANGED_KEYS = frozenset({"formula"})
 
-    def __init__(self, rooms: Iterable[tuple[int, str]]) -> None:
+    def __init__(self, rooms: Iterable[tuple[int, str]], houses: Iterable[str] = ()) -> None:
         ids: dict[str, set[int]] = {}
         for room_id, name in rooms:
-            key = self._normalize(name)
-            if key and not key.isdigit():
-                ids.setdefault(key, set()).add(room_id)
-        keys = sorted(ids, key=len, reverse=True)
-        self._labels = [f"Raum {'/'.join(map(str, sorted(ids[key])))}" for key in keys]
+            ids.setdefault(self._normalize(name), set()).add(room_id)
+        labels = {self._normalize(name): REDACTED for name in houses} | {
+            key: f"Raum {'/'.join(map(str, sorted(room_ids)))}" for key, room_ids in ids.items()
+        }
+        keys = sorted((k for k in labels if k and not k.isdigit()), key=len, reverse=True)
+        self._labels = [labels[key] for key in keys]
         # One capture group per name: its number leads to the label.
-        names = "".join(rf"|(?<![^\W_])({self._name_pattern(key)})(?![^\W_])" for key in keys)
-        self._pattern = re.compile(self._PROTECTED + names, re.IGNORECASE)
+        groups = "".join(rf"|(?<![^\W_])({self._name_pattern(key)})(?![^\W_])" for key in keys)
+        self._pattern = re.compile(self._PROTECTED + groups, re.IGNORECASE)
 
     def text(self, text: str) -> str:
         """Replace the room names in one text, in a single pass."""
@@ -143,7 +146,7 @@ class _RoomNames:
         )
 
     def value(self, data: Any) -> Any:
-        """Return a copy of JSON-like data with the room names replaced in all text values."""
+        """Return a copy of JSON-like data with the names replaced in all text values."""
         if isinstance(data, Mapping):
             return {
                 key: item if key in self._UNCHANGED_KEYS else self.value(item)
@@ -177,8 +180,13 @@ def _known_rooms(data: ContromeRuntimeData) -> Iterator[tuple[int, str]]:
         yield from ((room.id, room.name) for room in data.room_details.data)
 
 
-def _set_room_name_fields(data: dict[str, Any]) -> None:
-    """Name each room after its own ID, also if its name is blank or shared with other rooms."""
+def _set_name_fields(data: dict[str, Any], house: House | None) -> None:
+    """Name each room after its own ID, also if its name is blank or shared with other rooms.
+
+    The house name is always redacted; a blank one stays, to show that none is set.
+    """
+    if house is not None:
+        data["temps"]["name"] = REDACTED if house.name.strip() else house.name
     floors = data["temps"]["floors"] if data["temps"] else []
     for room in [
         *(room for floor in floors for room in floor["rooms"]),
@@ -188,10 +196,10 @@ def _set_room_name_fields(data: dict[str, Any]) -> None:
 
 
 def _status(
-    coordinator: ContromeCoordinator[Any], scrub: _Scrubber, room_names: _RoomNames
+    coordinator: ContromeCoordinator[Any], scrub: _Scrubber, names: _Names
 ) -> dict[str, Any]:
     error = coordinator.last_exception
-    text = None if error is None else room_names.text(scrub(f"{type(error).__name__}: {error}"))
+    text = None if error is None else names.text(scrub(f"{type(error).__name__}: {error}"))
     return {
         "last_update_success": coordinator.last_update_success,
         "last_update_success_time": _plain(coordinator.last_update_success_time),

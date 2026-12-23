@@ -32,7 +32,7 @@ from custom_components.controme_insights.const import (
     DOMAIN,
 )
 from custom_components.controme_insights.diagnostics import (
-    _RoomNames,
+    _Names,
     _Scrubber,
     async_get_config_entry_diagnostics,
 )
@@ -417,7 +417,7 @@ async def test_diagnostics_room_name_fields_use_own_id(
     ],
 )
 def test_room_names_in_text(rooms: list[tuple[int, str]], text: str, expected: str) -> None:
-    assert _RoomNames(rooms).text(text) == expected
+    assert _Names(rooms).text(text) == expected
 
 
 async def test_diagnostics_redact_before_replacing_room_names(
@@ -455,6 +455,59 @@ async def test_diagnostics_keep_fps_formulas(
     assert diagnostics["data"]["fps"]["66"]["formula"] == original
 
 
+@pytest.mark.parametrize(
+    ("house_name", "field", "label"),
+    [
+        pytest.param("Müller", REDACTED, REDACTED, id="set"),
+        pytest.param("", "", None, id="empty"),
+        pytest.param(" ", " ", None, id="blank"),
+        pytest.param("12", REDACTED, None, id="number"),
+        pytest.param("bad", REDACTED, None, id="same_as_room"),
+    ],
+)
+async def test_diagnostics_redact_house_name(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    config_entry: MockConfigEntry,
+    house_name: str,
+    field: str,
+    label: str | None,
+) -> None:
+    # ``label`` replaces "Müller" in texts; None: the text stays, only "Bad" is a known name.
+    mock_client.get_house.return_value = dataclasses.replace(
+        mock_client.get_house.return_value, name=house_name
+    )
+    fps = mock_client.get_fps.return_value
+    mock_client.get_fps.return_value = {
+        **fps,
+        66: dataclasses.replace(fps[66], name="WP Müller 12 Bad", formula="max(Müller, Bad)"),
+    }
+    mock_client.get_upcoming_offsets.side_effect = ContromeConnectionError(
+        "MÜLLER, mueller_rl, Müllerhaus, bad_rl"
+    )
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert diagnostics["data"]["temps"]["name"] == field
+    block = diagnostics["data"]["fps"]["66"]
+    assert block["name"] == f"WP {label or 'Müller'} 12 Raum 14"
+    assert block["formula"] == "max(Müller, Bad)"
+    assert diagnostics["coordinators"]["upcomingoffsets"]["last_exception"] == (
+        f"UpdateFailed: {label or 'MÜLLER'}, {label or 'mueller'}_rl, Müllerhaus, Raum 14_rl"
+    )
+
+
+@pytest.mark.parametrize(
+    ("house", "text", "expected"),
+    [
+        pytest.param("Bad", "Bad", "Raum 14", id="room_wins"),
+        pytest.param("Haus Bad", "haus_bad bad", f"{REDACTED} Raum 14", id="longer_house_name"),
+        pytest.param("Raum 3", "raum_3_soll Raum 3", f"raum_3_soll {REDACTED}", id="variable"),
+        pytest.param("Virtual", "**virtual_1** virtual", f"**virtual_1** {REDACTED}", id="kind"),
+    ],
+)
+def test_house_name_in_text(house: str, text: str, expected: str) -> None:
+    assert _Names([(14, "Bad")], [house]).text(text) == expected
+
+
 async def test_diagnostics_replace_room_names_in_info(
     hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
 ) -> None:
@@ -467,7 +520,7 @@ async def test_diagnostics_replace_room_names_in_info(
 
 def test_room_names_change_values_but_not_keys() -> None:
     raw = {"Bad": [{"name": "bad", "id": 14, "on": True, "x": None}], "t": ("Bad", 1.5)}
-    assert _RoomNames([(14, "Bad")]).value(raw) == {
+    assert _Names([(14, "Bad")]).value(raw) == {
         "Bad": [{"name": "Raum 14", "id": 14, "on": True, "x": None}],
         "t": ["Raum 14", 1.5],
     }
