@@ -12,8 +12,15 @@ Keep this file identical in both repositories.
 ## Ground rules
 - **Read-only.** Never edit, create or delete files, never commit, never push. Allowed shell
   commands: `uv run pytest …`, `uv run ruff …`, `uv run mypy …`, `git status`, `git diff …`,
-  `git log …`, `git show …`, `git stash list`. Nothing else – in particular no network access
-  (curl, wget, pip, uv add) and no `git checkout`/`git restore`.
+  `git log …`, `git show …`, `git stash list`, and the shared-files report, written exactly like
+  this (as allowed in `.claude/settings.json`), never with `--apply`:
+  - `uv run python scripts/shared_sync.py --other ../ha-controme-insights`
+  - `uv run python scripts/shared_sync.py --other ../ha-controme-insights --diff`
+  - `uv run python scripts/shared_sync.py --other ../aiocontrome`
+  - `uv run python scripts/shared_sync.py --other ../aiocontrome --diff`
+
+  Nothing else – in particular no network access (curl, wget, pip, uv add) and no
+  `git checkout`/`git restore`.
 - Never contact real devices. Tests must use `tests/fixtures/` and the local aiohttp test server
   (aiocontrome) or patched clients (integration).
 - Answer in German (the maintainer's language); quote code, test names and paths unchanged.
