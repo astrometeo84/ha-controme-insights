@@ -7,6 +7,7 @@
 .claude/agents/test-manager.md
 .claude/settings.json
 .claude/skills/controme-api/**
+.claude/skills/live-test-plan/**
 .claude/skills/release/**
 .claude/skills/security-secrets/**
 .claude/skills/shared-sync/**

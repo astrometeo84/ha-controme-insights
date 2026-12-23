@@ -54,12 +54,12 @@ Keep this file identical in both repositories.
    not change state visibly as a side effect of reading.
 
 ## Live-test plan (when evidence is missing)
-Write it for the maintainer's Windows PC, following his rules: one command per step, each with
-the expected output; credentials only via `controme-get.ps1` / `Read-Host` (never typed into
-a command line); state-changing tests must use a harmless value and include the command that
-restores the original state; finish with pseudonymization (`python pseudonymize.py …`,
-`--check`) before anything is shared. Never propose tests on the live system that the
-maintainer has not scheduled.
+Follow skill `live-test-plan` (read it first) and use its template: prerequisites, one command per
+step with expected output and abort criterion, credentials only via `scripts/controme-get.ps1`
+(never typed into a command line), write tests only with a harmless value and a reset command.
+The output of `scripts/compare_live.py` is what gets shared, never raw responses. New fixtures
+only under the conditions in that skill. Never propose tests on the live system that the
+maintainer has not scheduled; without an appointment mark the plan as a draft.
 
 ## Report format
 ```
