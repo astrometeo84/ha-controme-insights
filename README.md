@@ -36,5 +36,9 @@ Not affiliated with Controme GmbH. License: GPL-3.0.
 - Home Assistant stores the credentials in `.storage/core.config_entries`, like those of every
   other integration. The integration keeps them out of logs, error messages and the diagnostics
   download.
+- The diagnostics download replaces room names by `Raum <ID>` and sensor IDs, MACs and IP
+  addresses by placeholders. Floor, scene and FPS names stay readable, and some room names are not
+  recognized: former names (e.g. in an FPS name), short forms (`gaeste_rl` for "Gästezimmer") and
+  compounds ("Badheizung" for "Bad"). Have a quick look through the file before you share it.
 - Recommended: create a dedicated Controme user for Home Assistant with the minimum rights it
   needs, instead of using your administrator account.

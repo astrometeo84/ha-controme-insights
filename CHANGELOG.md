@@ -19,7 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Diagnostics download: entry (host, username, password and title redacted), options, system
   info, status per coordinator (last success, last error without host or credentials) and the
   data of all coordinators. Sensor IDs, MACs and IP addresses are replaced by
-  `aiocontrome.redact()`.
+  `aiocontrome.redact()`, room names by `Raum <ID>` (whole words, also with transcribed umlauts;
+  compounds, short forms and former room names are not recognized).
 - README: Security section (plain HTTP, storage of credentials, dedicated Controme user).
 
 ### Changed

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import html
 import json
 import re
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
 from unittest.mock import MagicMock
 from urllib.parse import quote, quote_plus
 
 import pytest
-from aiocontrome import REDACTED, ContromeConnectionError
+from aiocontrome import REDACTED, ContromeConnectionError, House, Room
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -30,6 +32,7 @@ from custom_components.controme_insights.const import (
     DOMAIN,
 )
 from custom_components.controme_insights.diagnostics import (
+    _RoomNames,
     _Scrubber,
     async_get_config_entry_diagnostics,
 )
@@ -43,6 +46,7 @@ from .conftest import (
     TEST_PASSWORD,
     TEST_USER,
     assert_no_credentials,
+    load_fixture,
 )
 
 SENSOR_ID = re.compile(r"[0-9a-f]{2}(?:_[0-9a-f]{2}){7}", re.IGNORECASE)
@@ -202,3 +206,209 @@ def test_scrubber_edge_cases(username: str, password: str, text: str, expected: 
         data={CONF_HOST: "controme.test", CONF_USERNAME: username, CONF_PASSWORD: password},
     )
     assert _Scrubber(entry, "http://controme.test")(text) == expected
+
+
+def _strings(data: Any) -> Iterator[str]:
+    """All texts of JSON-like data, dict keys included."""
+    if isinstance(data, dict):
+        for key, item in data.items():
+            yield key
+            yield from _strings(item)
+    elif isinstance(data, list):
+        for item in data:
+            yield from _strings(item)
+    elif isinstance(data, str):
+        yield data
+
+
+def _words(text: str) -> str:
+    """Lower case, umlauts transcribed, one space around every word.
+
+    Deliberately not the regular expression of the implementation.
+    """
+    for umlaut, transcription in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.lower().replace(umlaut, transcription)
+    return f" {' '.join(''.join(c if c.isalnum() else ' ' for c in text).split())} "
+
+
+def _leaks(data: Any, names: set[str]) -> list[tuple[str, str]]:
+    return [(n, text) for text in _strings(data) for n in names if _words(n) in _words(text)]
+
+
+def _fixture_room_names() -> set[str]:
+    return {room["name"] for floor in load_fixture("temps.json") for room in floor["raeume"]} | {
+        room["roomName"]
+        for floor in load_fixture("room_details_morning.json")
+        for room in floor["rooms"]
+    }
+
+
+def _rename_rooms(house: House, names: dict[int, str]) -> House:
+    def rename(room: Room) -> Room:
+        return dataclasses.replace(room, name=names.get(room.id, room.name))
+
+    return dataclasses.replace(
+        house,
+        floors=tuple(
+            dataclasses.replace(floor, rooms=tuple(rename(room) for room in floor.rooms))
+            for floor in house.floors
+        ),
+    )
+
+
+def _temps_rooms(diagnostics: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    floors = diagnostics["data"]["temps"]["floors"]
+    return {room["id"]: room for floor in floors for room in floor["rooms"]}
+
+
+async def test_diagnostics_contain_no_room_names(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    names = _fixture_room_names()
+    assert {"Gästeklo", "Küche", "hk_verteiler"} <= names
+    # The check itself finds transcribed names inside snake_case.
+    assert _leaks(["x_gaesteklo_rl"], names)
+
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert _leaks(diagnostics, names) == []
+
+    rooms = _temps_rooms(diagnostics)
+    assert len(rooms) == 11
+    assert all(room["name"] == f"Raum {room_id}" for room_id, room in rooms.items())
+    details = diagnostics["data"]["room_details"]
+    assert len(details) == 11
+    assert all(room["name"] == f"Raum {room['id']}" for room in details)
+
+    assert [s["description"] for s in rooms[14]["sensors"]] == [
+        "Raum 14_rl",
+        "raumcontroller_lf_Raum 14_neu",
+    ]
+    assert [s["description"] for s in rooms[23]["sensors"]] == ["Raum 23_rl", "Raum 23_rt"]
+    fps = diagnostics["data"]["fps"]
+    assert fps["66"]["name"] == "WP überheizen Raum 23"
+    assert "Zieltemperatur im Raum 23 bis" in fps["66"]["description"]
+
+
+async def test_diagnostics_keep_other_names_readable(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    diagnostics = await _diagnostics(hass, config_entry)
+    data = diagnostics["data"]
+    assert [floor["name"] for floor in data["temps"]["floors"]] == [
+        "Dachgeschoss",
+        "1. OG",
+        "EG",
+        "Keller",
+    ]
+    assert {"Anwesenheit 1", "Nachts"} <= {s["name"] for s in data["room_details"][0]["scenes"]}
+    assert data["fps"]["57"]["name"] == "WP überheizen"
+    # Known limits: a short form, and a name that no room has any more.
+    assert _temps_rooms(diagnostics)[18]["sensors"][0]["description"] == "gaeste_rl"
+    assert data["fps"]["67"]["name"] == "WP überheizen Hobbyraum"
+
+
+async def test_diagnostics_replace_room_names_in_options_and_errors(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    gateways = [{"name": "Gateway Bad", "floors": [5], "type": "position"}]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=ENTRY_DATA,
+        options={**ENTRY_OPTIONS, CONF_GATEWAYS: gateways},
+        unique_id=BASE_URL,
+    )
+    mock_client.get_fps.side_effect = ContromeConnectionError(
+        f"{BASE_URL}: Küche, kueche_rl, BAD, Badheizung"
+    )
+    diagnostics = await _diagnostics(hass, entry)
+    _assert_redacted(diagnostics)
+    assert diagnostics["entry"]["options"][CONF_GATEWAYS] == [
+        {"name": "Gateway Raum 14", "floors": [5], "type": "position"}
+    ]
+    assert diagnostics["coordinators"]["fps"]["last_exception"] == (
+        f"UpdateFailed: {REDACTED}: Raum 15, Raum 15_rl, Raum 14, Badheizung"
+    )
+
+
+async def test_diagnostics_room_names_without_room_details(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    mock_client.get_room_details.side_effect = ContromeConnectionError("no answer")
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert diagnostics["data"]["room_details"] is None
+    assert _leaks(diagnostics, _fixture_room_names()) == []
+
+
+async def test_diagnostics_room_names_only_from_room_details(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    await _diagnostics(hass, config_entry)
+    config_entry.runtime_data.house.data = None
+    config_entry.runtime_data.outputs.data = None
+    diagnostics = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert diagnostics["data"]["temps"] is None
+    assert diagnostics["data"]["outs"] is None
+    assert diagnostics["data"]["fps"]["66"]["name"] == "WP überheizen Raum 23"
+    assert _leaks(diagnostics, _fixture_room_names()) == []
+
+
+async def test_diagnostics_room_name_fields_use_own_id(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    # Shared (1, 14), blank (16), looking like the label of another room (17), and a name that
+    # occurs in placeholders (18). Without room_details, which would add the original names.
+    mock_client.get_room_details.return_value = ()
+    mock_client.get_house.return_value = _rename_rooms(
+        mock_client.get_house.return_value,
+        {1: "Bad", 14: "Bad", 16: " ", 17: "Raum 20", 18: "Virtual"},
+    )
+    diagnostics = await _diagnostics(hass, config_entry)
+    rooms = _temps_rooms(diagnostics)
+    assert all(room["name"] == f"Raum {room_id}" for room_id, room in rooms.items())
+    assert rooms[14]["sensors"][0]["description"] == "Raum 1/14_rl"
+    assert diagnostics["data"]["fps"]["68"]["name"] == "WP überheizen Raum 1/14"
+    # The sensor placeholders are the same in options and data.
+    placeholders = diagnostics["entry"]["options"][CONF_SYSTEM_SENSORS]
+    assert placeholders[-1] == "**virtual_1**"
+    assert [sensor["id"] for sensor in rooms[26]["sensors"]] == placeholders
+
+
+@pytest.mark.parametrize(
+    ("rooms", "text", "expected"),
+    [
+        pytest.param([(23, "Gästeklo")], "GÄSTEKLO Gaesteklo", "Raum 23 Raum 23", id="ae"),
+        pytest.param([(23, "Gaesteklo")], "gästeklo_rl", "Raum 23_rl", id="ae_reverse"),
+        pytest.param([(2, "Höhle")], "höhle hoehle", "Raum 2 Raum 2", id="oe"),
+        pytest.param([(15, "Küche")], "küche KUECHE", "Raum 15 Raum 15", id="ue"),
+        pytest.param([(3, "Außen")], "außen aussen AUẞEN", "Raum 3 Raum 3 Raum 3", id="ss"),
+        pytest.param([(1, "Bad"), (2, "Bad OG")], "Bad OG, Bad", "Raum 2, Raum 1", id="longest"),
+        pytest.param([(2, "Bad OG")], "bad_og_rl Bad-OG", "Raum 2_rl Raum 2", id="separators"),
+        pytest.param(
+            [(14, "Bad"), (1, "bad"), (14, "Bad")], "bad_rl", "Raum 1/14_rl", id="shared_name"
+        ),
+        pytest.param(
+            [(1, "Gästeklo"), (2, "gaesteklo")], "Gästeklo", "Raum 1/2", id="shared_transcribed"
+        ),
+        pytest.param([(1, ""), (2, " "), (3, "_")], "a _ b", "a _ b", id="blank"),
+        pytest.param([(1, "Bad")], "Badheizung Bad2 Freibad", "Badheizung Bad2 Freibad", id="part"),
+        pytest.param([(1, "Bad (neu)")], "Bad (neu) x", "Raum 1 x", id="regex_characters"),
+        pytest.param([(14, "Raum 3"), (3, "Bad")], "Raum 3 Bad", "Raum 14 Raum 3", id="one_pass"),
+        pytest.param(
+            [(1, "Virtual"), (2, "Redacted")],
+            f"**virtual_1** {REDACTED} virtual_1 redacted",
+            f"**virtual_1** {REDACTED} Raum 1_1 Raum 2",
+            id="placeholders",
+        ),
+        pytest.param([(1, "Bad")], "**Bad**", "**Raum 1**", id="asterisks_are_no_placeholder"),
+    ],
+)
+def test_room_names_in_text(rooms: list[tuple[int, str]], text: str, expected: str) -> None:
+    assert _RoomNames(rooms).text(text) == expected
+
+
+def test_room_names_change_values_but_not_keys() -> None:
+    raw = {"Bad": [{"name": "bad", "id": 14, "on": True, "x": None}], "t": ("Bad", 1.5)}
+    assert _RoomNames([(14, "Bad")]).value(raw) == {
+        "Bad": [{"name": "Raum 14", "id": 14, "on": True, "x": None}],
+        "t": ["Raum 14", 1.5],
+    }

@@ -3,6 +3,11 @@
 Host, username and password are removed from the entry; sensor IDs, MACs and IP addresses are
 replaced by ``aiocontrome.redact`` in one call over options, info and data, so the same sensor
 gets the same placeholder everywhere. Error texts additionally lose host and credentials.
+
+Room names are replaced by ``Raum <ID>`` in all text values, dict keys stay. Floor, scene and FPS
+names stay readable unless they contain a room name. Known limits, these stay readable too:
+compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for "Gästezimmer") and names
+no room has any more (e.g. in the name of an FPS block).
 """
 
 from __future__ import annotations
@@ -10,18 +15,18 @@ from __future__ import annotations
 import dataclasses
 import html
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote, quote_plus
 
-from aiocontrome import REDACTED, redact
+from aiocontrome import REDACTED, SensorConnection, redact
 from aiocontrome.client import basic_auth_header
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from .coordinator import ContromeConfigEntry, ContromeCoordinator
+from .coordinator import ContromeConfigEntry, ContromeCoordinator, ContromeRuntimeData
 
 TO_REDACT = {CONF_HOST, CONF_USERNAME, CONF_PASSWORD}
 
@@ -39,13 +44,18 @@ async def async_get_config_entry_diagnostics(
         "fps": data.fps,
     }
     scrub = _Scrubber(entry, data.client.base_url)
-    redacted = redact(
-        {
-            "options": dict(entry.options),
-            "info": _plain(data.info),
-            "data": {name: _plain(c.data) for name, c in coordinators.items()},
-        }
+    room_names = _RoomNames(_known_rooms(data))
+    # Room names last: they could otherwise change sensor IDs before ``redact`` finds them.
+    redacted = room_names.value(
+        redact(
+            {
+                "options": dict(entry.options),
+                "info": _plain(data.info),
+                "data": {name: _plain(c.data) for name, c in coordinators.items()},
+            }
+        )
     )
+    _set_room_name_fields(redacted["data"])
     return {
         "entry": {
             "title": REDACTED,
@@ -55,7 +65,8 @@ async def async_get_config_entry_diagnostics(
         },
         "info": redacted["info"],
         "coordinators": {
-            name: _status(coordinator, scrub) for name, coordinator in coordinators.items()
+            name: _status(coordinator, scrub, room_names)
+            for name, coordinator in coordinators.items()
         },
         "data": redacted["data"],
     }
@@ -92,12 +103,88 @@ class _Scrubber:
         return cleaned
 
 
-def _status(coordinator: ContromeCoordinator[Any], scrub: _Scrubber) -> dict[str, Any]:
+class _RoomNames:
+    """Replaces room names in texts by ``Raum <ID>``, or ``Raum <ID>/<ID>`` if rooms share a name.
+
+    Takes ``(room ID, name)`` pairs and works on any JSON-like data, so raw responses can use it
+    as well. Names match as whole words, ignoring case; every character except letters and digits
+    separates words, also ``_`` (``bad_rl``). Umlauts and ß match their transcriptions and vice
+    versa, spaces in a name also match ``_`` and ``-`` (``bad_og_rl`` for "Bad OG"). Longer names
+    win, blank names are skipped, and the placeholders of ``redact`` are never changed.
+    """
+
+    _TRANSCRIPTIONS: ClassVar[dict[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
+    _KINDS = "|".join(SensorConnection)
+    _PLACEHOLDER = rf"{re.escape(REDACTED)}|\*\*(?:{_KINDS})_\d+\*\*"
+
+    def __init__(self, rooms: Iterable[tuple[int, str]]) -> None:
+        ids: dict[str, set[int]] = {}
+        for room_id, name in rooms:
+            if key := self._normalize(name):
+                ids.setdefault(key, set()).add(room_id)
+        keys = sorted(ids, key=len, reverse=True)
+        self._labels = [f"Raum {'/'.join(map(str, sorted(ids[key])))}" for key in keys]
+        # One capture group per name: its number leads to the label.
+        names = "".join(rf"|(?<![^\W_])({self._name_pattern(key)})(?![^\W_])" for key in keys)
+        self._pattern = re.compile(self._PLACEHOLDER + names, re.IGNORECASE)
+
+    def text(self, text: str) -> str:
+        """Replace the room names in one text, in a single pass."""
+        return self._pattern.sub(
+            lambda m: m.group() if m.lastindex is None else self._labels[m.lastindex - 1], text
+        )
+
+    def value(self, data: Any) -> Any:
+        """Return a copy of JSON-like data with the room names replaced in all text values."""
+        if isinstance(data, Mapping):
+            return {key: self.value(item) for key, item in data.items()}
+        if isinstance(data, list | tuple):
+            return [self.value(item) for item in data]
+        return self.text(data) if isinstance(data, str) else data
+
+    @classmethod
+    def _normalize(cls, name: str) -> str:
+        """Lower case, umlauts transcribed, words separated by single spaces."""
+        key = name.lower()
+        for umlaut, transcription in cls._TRANSCRIPTIONS.items():
+            key = key.replace(umlaut, transcription)
+        return re.sub(r"[\s_-]+", " ", key).strip()
+
+    @classmethod
+    def _name_pattern(cls, key: str) -> str:
+        pattern = re.escape(key).replace(r"\ ", r"[\s_-]+")
+        for umlaut, transcription in cls._TRANSCRIPTIONS.items():
+            pattern = pattern.replace(transcription, f"(?:{umlaut}|{transcription})")
+        return pattern
+
+
+def _known_rooms(data: ContromeRuntimeData) -> Iterator[tuple[int, str]]:
+    """Room IDs and names of all sources that have data (the ``outs/`` model has no names)."""
+    if data.house.data is not None:
+        yield from ((room.id, room.name) for room in data.house.data.rooms)
+    if data.room_details.data is not None:
+        yield from ((room.id, room.name) for room in data.room_details.data)
+
+
+def _set_room_name_fields(data: dict[str, Any]) -> None:
+    """Name each room after its own ID, also if its name is blank or shared with other rooms."""
+    floors = data["temps"]["floors"] if data["temps"] else []
+    for room in [
+        *(room for floor in floors for room in floor["rooms"]),
+        *(data["room_details"] or ()),
+    ]:
+        room["name"] = f"Raum {room['id']}"
+
+
+def _status(
+    coordinator: ContromeCoordinator[Any], scrub: _Scrubber, room_names: _RoomNames
+) -> dict[str, Any]:
     error = coordinator.last_exception
+    text = None if error is None else room_names.text(scrub(f"{type(error).__name__}: {error}"))
     return {
         "last_update_success": coordinator.last_update_success,
         "last_update_success_time": _plain(coordinator.last_update_success_time),
-        "last_exception": None if error is None else scrub(f"{type(error).__name__}: {error}"),
+        "last_exception": text,
     }
 
 
