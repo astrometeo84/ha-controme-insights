@@ -411,13 +411,13 @@ und Zugangsdaten, auch nicht in HTML-/URL-kodierter Form) sowie die **geparsten 
 Coordinators. Options, Info und Daten laufen in einem Aufruf durch `aiocontrome.redact()`, damit
 derselbe Fühler überall denselben Platzhalter bekommt.
 **Raumnamen** werden danach in allen Textwerten (auch Optionen und Fehlertexte) durch „Raum <ID>“
-ersetzt, Dict-Schlüssel bleiben. Quelle der Namen sind `temps` und `room_details` (das `outs`-Modell
-enthält keine). Treffer nur als ganzes Wort (`_` trennt Wörter), Groß/Klein egal, auch mit
+ersetzt, Dict-Schlüssel, FPS-Formeln und FPS-Variablen (`raum_23_soll`) bleiben. Quelle der Namen
+sind `temps` und `room_details` (das `outs`-Modell enthält keine). Treffer nur als ganzes Wort (`_` trennt Wörter), Groß/Klein egal, auch mit
 umgeschriebenen Umlauten (`gaesteklo_rl`); tragen mehrere Räume denselben Namen, stehen im Fließtext
 alle IDs („Raum 1/14“), im Namensfeld die eigene. Auch feste Controme-Texte sind betroffen („Bad und
-Wellness“). Etagen-, Szenen- und FPS-Namen bleiben lesbar, soweit kein Raumname darin steht.
-Bekannte Grenzen: Zusammensetzungen („Badheizung“), Kurzformen („gaeste_rl“) und frühere Raumnamen
-werden nicht erkannt.
+Wellness“). Lesbar bleiben, soweit kein Raumname darin steht: Haus-, Etagen-, Szenen-, Gateway- und
+FPS-Namen, Fühlerbeschreibungen und FPS-Texte. Bekannte Grenzen: Zusammensetzungen („Badheizung“),
+Kurzformen („gaeste_rl“), frühere Raumnamen und reine Zahlen als Raumname werden nicht erkannt.
 **Folgt mit den Entitäten:** Rohantworten über `client.get_raw()` (zeigen auch Schlüssel, die der
 Parser verwirft) und Fehlerzähler.
 

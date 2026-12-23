@@ -356,15 +356,19 @@ async def test_diagnostics_room_name_fields_use_own_id(
     hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
 ) -> None:
     # Shared (1, 14), blank (16), looking like the label of another room (17), and a name that
-    # occurs in placeholders (18). Without room_details, which would add the original names.
-    mock_client.get_room_details.return_value = ()
-    mock_client.get_house.return_value = _rename_rooms(
-        mock_client.get_house.return_value,
-        {1: "Bad", 14: "Bad", 16: " ", 17: "Raum 20", 18: "Virtual"},
+    # occurs in placeholders (18).
+    names = {1: "Bad", 14: "Bad", 16: " ", 17: "Raum 20", 18: "Virtual"}
+    mock_client.get_house.return_value = _rename_rooms(mock_client.get_house.return_value, names)
+    mock_client.get_room_details.return_value = tuple(
+        dataclasses.replace(room, name=names.get(room.id, room.name))
+        for room in mock_client.get_room_details.return_value
     )
     diagnostics = await _diagnostics(hass, config_entry)
     rooms = _temps_rooms(diagnostics)
     assert all(room["name"] == f"Raum {room_id}" for room_id, room in rooms.items())
+    details = diagnostics["data"]["room_details"]
+    assert [room["name"] for room in details] == [f"Raum {room['id']}" for room in details]
+    assert {1, 14, 16, 17, 18} <= {room["id"] for room in details}
     assert rooms[14]["sensors"][0]["description"] == "Raum 1/14_rl"
     assert diagnostics["data"]["fps"]["68"]["name"] == "WP überheizen Raum 1/14"
     # The sensor placeholders are the same in options and data.
@@ -384,14 +388,14 @@ async def test_diagnostics_room_name_fields_use_own_id(
         pytest.param([(1, "Bad"), (2, "Bad OG")], "Bad OG, Bad", "Raum 2, Raum 1", id="longest"),
         pytest.param([(2, "Bad OG")], "bad_og_rl Bad-OG", "Raum 2_rl Raum 2", id="separators"),
         pytest.param(
-            [(14, "Bad"), (1, "bad"), (14, "Bad")], "bad_rl", "Raum 1/14_rl", id="shared_name"
+            [(8, "Bad"), (1, "bad"), (8, "Bad")], "bad_rl", "Raum 1/8_rl", id="shared_name"
         ),
         pytest.param(
             [(1, "Gästeklo"), (2, "gaesteklo")], "Gästeklo", "Raum 1/2", id="shared_transcribed"
         ),
         pytest.param([(1, ""), (2, " "), (3, "_")], "a _ b", "a _ b", id="blank"),
         pytest.param([(1, "Bad")], "Badheizung Bad2 Freibad", "Badheizung Bad2 Freibad", id="part"),
-        pytest.param([(1, "Bad (neu)")], "Bad (neu) x", "Raum 1 x", id="regex_characters"),
+        pytest.param([(1, "Bad (neu)")], "Bad (neu) x", "Raum 1) x", id="regex_characters"),
         pytest.param([(14, "Raum 3"), (3, "Bad")], "Raum 3 Bad", "Raum 14 Raum 3", id="one_pass"),
         pytest.param(
             [(1, "Virtual"), (2, "Redacted")],
@@ -399,11 +403,66 @@ async def test_diagnostics_room_name_fields_use_own_id(
             f"**virtual_1** {REDACTED} Raum 1_1 Raum 2",
             id="placeholders",
         ),
+        pytest.param([(2, "Bad/WC")], "bad_wc_rl", "Raum 2_rl", id="slash"),
+        pytest.param([(2, "Kind (Max)")], "kind_max_rl", "Raum 2_rl", id="parentheses"),
+        pytest.param([(2, "Bad 1.OG")], "bad_1_og_rl", "Raum 2_rl", id="dot"),
+        pytest.param([(1, "11")], "2026-11-13", "2026-11-13", id="number"),
+        pytest.param(
+            [(14, "Raum 1")],
+            "raum_1_soll raum_1_ziel raum_1_rl xraum_1_soll",
+            "raum_1_soll raum_1_ziel Raum 14_rl xraum_1_soll",
+            id="fps_variables",
+        ),
         pytest.param([(1, "Bad")], "**Bad**", "**Raum 1**", id="asterisks_are_no_placeholder"),
     ],
 )
 def test_room_names_in_text(rooms: list[tuple[int, str]], text: str, expected: str) -> None:
     assert _RoomNames(rooms).text(text) == expected
+
+
+async def test_diagnostics_redact_before_replacing_room_names(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    # A room name inside the password or a sensor ID must not break their redaction.
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**ENTRY_DATA, CONF_PASSWORD: "Bad-1234"},
+        options=ENTRY_OPTIONS,
+        unique_id=BASE_URL,
+    )
+    mock_client.get_house.return_value = _rename_rooms(
+        mock_client.get_house.return_value, {1: "28 00"}
+    )
+    mock_client.get_fps.side_effect = ContromeConnectionError("echo Bad-1234 Bad")
+    diagnostics = await _diagnostics(hass, entry)
+    assert diagnostics["coordinators"]["fps"]["last_exception"] == (
+        f"UpdateFailed: echo {REDACTED} Raum 14"
+    )
+    placeholders = diagnostics["entry"]["options"][CONF_SYSTEM_SENSORS]
+    assert placeholders[0] == "**onewire_temperature_1**"
+    assert [s["id"] for s in _temps_rooms(diagnostics)[26]["sensors"]] == placeholders
+
+
+async def test_diagnostics_keep_fps_formulas(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    mock_client.get_house.return_value = _rename_rooms(
+        mock_client.get_house.return_value, {17: "Max", 14: "Raum 23"}
+    )
+    original = mock_client.get_fps.return_value[66].formula
+    assert original.startswith("max(") and "raum_23_soll" in original
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert diagnostics["data"]["fps"]["66"]["formula"] == original
+
+
+async def test_diagnostics_replace_room_names_in_info(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    mock_client.get_info.return_value = dataclasses.replace(
+        mock_client.get_info.return_value, hardware="Pi im Flur"
+    )
+    diagnostics = await _diagnostics(hass, config_entry)
+    assert diagnostics["info"]["hardware"] == "Pi im Raum 20"
 
 
 def test_room_names_change_values_but_not_keys() -> None:

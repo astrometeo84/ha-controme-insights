@@ -4,10 +4,11 @@ Host, username and password are removed from the entry; sensor IDs, MACs and IP 
 replaced by ``aiocontrome.redact`` in one call over options, info and data, so the same sensor
 gets the same placeholder everywhere. Error texts additionally lose host and credentials.
 
-Room names are replaced by ``Raum <ID>`` in all text values, dict keys stay. Floor, scene and FPS
-names stay readable unless they contain a room name. Known limits, these stay readable too:
-compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for "Gästezimmer") and names
-no room has any more (e.g. in the name of an FPS block).
+Room names are replaced by ``Raum <ID>`` in all text values except FPS formulas, dict keys stay.
+All other names and texts stay readable apart from room names in them: house, floor, scene, gateway
+and FPS names, sensor descriptions, FPS texts. Known limits, these stay readable too:
+compounds ("Badheizung" for the room "Bad"), short forms ("gaeste_rl" for "Gästezimmer"), plain
+numbers as room names and names no room has any more (e.g. in the name of an FPS block).
 """
 
 from __future__ import annotations
@@ -109,24 +110,31 @@ class _RoomNames:
     Takes ``(room ID, name)`` pairs and works on any JSON-like data, so raw responses can use it
     as well. Names match as whole words, ignoring case; every character except letters and digits
     separates words, also ``_`` (``bad_rl``). Umlauts and ß match their transcriptions and vice
-    versa, spaces in a name also match ``_`` and ``-`` (``bad_og_rl`` for "Bad OG"). Longer names
-    win, blank names are skipped, and the placeholders of ``redact`` are never changed.
+    versa, and the separators inside a name match any others (``bad_wc_rl`` for "Bad/WC"). Longer
+    names win. Blank names are skipped, and so are plain numbers, which would hit timestamps.
+    Never changed: placeholders of ``redact``, FPS variables with a room ID (``raum_23_soll``) and
+    FPS formulas (a room "Max" would break ``max(...)``).
     """
 
     _TRANSCRIPTIONS: ClassVar[dict[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
     _KINDS = "|".join(SensorConnection)
-    _PLACEHOLDER = rf"{re.escape(REDACTED)}|\*\*(?:{_KINDS})_\d+\*\*"
+    _PROTECTED = (
+        rf"{re.escape(REDACTED)}|\*\*(?:{_KINDS})_\d+\*\*"
+        r"|(?<![^\W_])raum_\d+_(?:soll|ziel)(?![^\W_])"
+    )
+    _UNCHANGED_KEYS = frozenset({"formula"})
 
     def __init__(self, rooms: Iterable[tuple[int, str]]) -> None:
         ids: dict[str, set[int]] = {}
         for room_id, name in rooms:
-            if key := self._normalize(name):
+            key = self._normalize(name)
+            if key and not key.isdigit():
                 ids.setdefault(key, set()).add(room_id)
         keys = sorted(ids, key=len, reverse=True)
         self._labels = [f"Raum {'/'.join(map(str, sorted(ids[key])))}" for key in keys]
         # One capture group per name: its number leads to the label.
         names = "".join(rf"|(?<![^\W_])({self._name_pattern(key)})(?![^\W_])" for key in keys)
-        self._pattern = re.compile(self._PLACEHOLDER + names, re.IGNORECASE)
+        self._pattern = re.compile(self._PROTECTED + names, re.IGNORECASE)
 
     def text(self, text: str) -> str:
         """Replace the room names in one text, in a single pass."""
@@ -137,7 +145,10 @@ class _RoomNames:
     def value(self, data: Any) -> Any:
         """Return a copy of JSON-like data with the room names replaced in all text values."""
         if isinstance(data, Mapping):
-            return {key: self.value(item) for key, item in data.items()}
+            return {
+                key: item if key in self._UNCHANGED_KEYS else self.value(item)
+                for key, item in data.items()
+            }
         if isinstance(data, list | tuple):
             return [self.value(item) for item in data]
         return self.text(data) if isinstance(data, str) else data
@@ -148,11 +159,11 @@ class _RoomNames:
         key = name.lower()
         for umlaut, transcription in cls._TRANSCRIPTIONS.items():
             key = key.replace(umlaut, transcription)
-        return re.sub(r"[\s_-]+", " ", key).strip()
+        return re.sub(r"[\W_]+", " ", key).strip()
 
     @classmethod
     def _name_pattern(cls, key: str) -> str:
-        pattern = re.escape(key).replace(r"\ ", r"[\s_-]+")
+        pattern = key.replace(" ", r"[\W_]+")
         for umlaut, transcription in cls._TRANSCRIPTIONS.items():
             pattern = pattern.replace(transcription, f"(?:{umlaut}|{transcription})")
         return pattern
