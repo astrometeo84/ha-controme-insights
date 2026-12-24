@@ -176,5 +176,49 @@
         "unknown": "unknown connection"
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "heating": {
+        "name": "Heating",
+        "state": {
+          "off": "Not heating",
+          "on": "Heating"
+        }
+      }
+    },
+    "sensor": {
+      "open_outputs": {
+        "name": "Share of open outputs"
+      },
+      "return_flow": {
+        "name": "Return flow {sensor}",
+        "state_attributes": {
+          "connection": {
+            "name": "Connection",
+            "state": {
+              "onewire_temperature": "1-Wire",
+              "onewire_humidity": "1-Wire humidity",
+              "radio_room_controller": "radio room controller",
+              "radio_sensor": "radio sensor",
+              "virtual": "virtual / foreign system",
+              "unknown": "unknown connection"
+            }
+          },
+          "last_transmission": {
+            "name": "Last transmission"
+          },
+          "sensor_id": {
+            "name": "Sensor ID"
+          }
+        }
+      },
+      "valve_opening": {
+        "name": "Valve opening"
+      },
+      "valve_output": {
+        "name": "Valve output {output}"
+      }
+    }
   }
 }

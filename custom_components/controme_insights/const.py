@@ -6,6 +6,8 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "controme_insights"
+OFFICIAL_DOMAIN: Final = "controme"
+"""Domain of the official integration; its room devices have the identifier ``room_<ID>``."""
 
 CONF_HOUSE_ID: Final = "house_id"
 

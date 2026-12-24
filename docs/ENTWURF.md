@@ -22,13 +22,13 @@ Integration. Controme Insights baut das nicht nach.
 
 - **Raum-Entitäten hängen an den Raum-Geräten der offiziellen Integration**
   (Geräte-Kennung `("controme", "room_<ID>")`). Ist die offizielle Integration nicht installiert,
-  legt Controme Insights eigene Raum-Geräte an.
+  legt Controme Insights eigene Raum-Geräte an. Umsetzung siehe 5b.
 - **Haus- und System-Entitäten** liegen auf einem eigenen Gerät „Heizung“ (Entitäts-IDs z. B. `sensor.heizung_heizende_raume`; bewusst nicht „Controme …“, siehe unten).
 - **Unique IDs** nach flame4ever-Muster: `{haus}_{etage}_{raum}_{schlüssel}` bzw. `{haus}_{schlüssel}`.
 - **Namen** über Übersetzungen (Deutsch/Englisch), keine fest eingetragenen Texte.
 - **Entitäts-IDs beginnen nicht mit `controme_`**: Das NOVA-Modul „Home Assistant“ blendet mit
   „Controme-eigene Sensoren ausblenden“ alle `sensor.controme_*` aus. Unsere Entitäten folgen dem
-  Gerätenamen (z. B. `sensor.wohnzimmer_ventil_eg_2`), Haus-/Gateway-Geräte heißen „Heizung …“ /
+  Gerätenamen (z. B. `sensor.wohnzimmer_ventil_ausgang_2`), Haus-/Gateway-Geräte heißen „Heizung …“ /
   „Gateway …“ statt „Controme …“. Damit bleiben sie in Controme auswählbar (z. B. für FPS).
 - **Selten genutzte Entitäten sind standardmäßig deaktiviert.**
 - **Räume ohne eigene Regelung** (keine Ausgänge, keine Raumtemperatur) bekommen keine Raum-Entitäten.
@@ -215,8 +215,74 @@ Was `outs` bedeutet, hängt von der Hardware ab (siehe flame4ever #33):
 - Eigene Anlage: FBH-Gateway PRO 0–10 V (bestätigt), meldet 12 und 29.
 - Unique IDs der Ausgangs-Sensoren enthalten die Etage (`{haus}_{etage}_{raum}_valve_{ausgang}`),
   da Ausgangsnummern sich zwischen Etagen wiederholen.
-- „Heizt“ (Ausgang > 0) ist bei beiden Typen korrekt.
+- „Heizt“ (Ausgang > 0) hängt nicht vom Ausgangstyp ab; belegt nur für den Heizbetrieb (siehe 5b).
 - Logik liegt in `aiocontrome`, damit andere Integrationen (flame4ever) sie mitnutzen können.
+
+### 5b. Ist-Stand der Raum-Entitäten
+
+Umgesetzt: Ventil je Ausgang, Ventilöffnung, Heizt, Rücklauf. Die übrigen Entitäten aus 5. folgen.
+
+| Entität | Schlüssel in der Unique ID | Verhalten |
+|---|---|---|
+| Ventil Ausgang N | `valve_<N>` | unbekannt, solange der Ausgangstyp unbekannt ist |
+| Ventilöffnung / Anteil offener Ausgänge | `valve_opening` | Mittelwert der gemeldeten Ausgänge; unbekannt, sobald ein Typ unbekannt ist. Der Name folgt dem eingestellten Typ, die Entität bleibt dieselbe |
+| Heizt | `heating` | an, sobald ein Ausgang > 0 meldet, auch bei unbekanntem Typ |
+| Rücklauf <Fühler> | `return_<Fühler-ID>` | Fühler-ID klein geschrieben, `:` → `_`; „letzte Übertragung“ wird nicht im Recorder gespeichert |
+
+- **Auswahl:** nur in den Optionen gewählte Räume. Räume ohne Ausgänge bekommen keine Ventil-Entitäten.
+  Neue Ausgänge und Fühler gewählter Räume kommen im laufenden Betrieb dazu.
+- **Verfügbarkeit:** Fehlt ein Ausgang oder Fühler in einer Antwort, ist seine Entität nicht verfügbar.
+  Fällt `temps` aus, laufen die Ventile weiter und umgekehrt.
+- **Entfernt** werden Entitäten nur, wenn ihr Raum in den Optionen abgewählt ist, nie, weil etwas in
+  einer Antwort fehlt. Fehlt ein gewählter Raum in der Antwort, bietet der Options Flow ihn nicht an
+  und lässt ihn beim Speichern gewählt.
+- **Gerät:** Ein Gerät gehört seit HA 2026.8 genau einem Config Entry
+  ([Developer Blog, 21.07.2026](https://contributors.home-assistant.io/blog/2026/07/21/device-registry-single-config-entry/)).
+  Gesucht wird deshalb je Config Entry der Domain `controme`; das Gerät wird der Entität zugewiesen
+  (`device_entry`) und nicht verändert. Bei mehreren Treffern (mehrere Mini-Server) wird nicht geraten:
+  eigenes Gerät und Hinweis im Log.
+- **Deaktiviert:** Geräte, die über ihren Config Entry deaktiviert sind, zählen als nicht vorhanden;
+  sonst würde HA unsere Entitäten mit deaktivieren. Hat der Nutzer ein einzelnes Gerät deaktiviert,
+  gilt der HA-Standard (unsere Entitäten darauf sind mit deaktiviert). Hängt eine Entität danach an
+  einem aktiven Gerät, wird sie wieder aktiviert, aber nur, wenn das Gerät der Grund war
+  (`disabled_by = device`); vom Nutzer oder der Integration deaktivierte bleiben deaktiviert.
+- **Reihenfolge:** `after_dependencies: ["controme"]` lädt die offizielle Integration zuerst, falls sie
+  eingerichtet ist. Wird sie später installiert, entfernt, deaktiviert oder aktiviert, ziehen die
+  Entitäten (auch deaktivierte) im laufenden Betrieb um und behalten ihre IDs. Ein eigenes Raum-Gerät verschwindet erst, wenn keine Entität mehr daran hängt.
+- **Entitäts-IDs** bildet HA aus Bereich, Gerät und Name. Beginnt der Name von Bereich oder Gerät mit
+  „Controme“, gibt die Integration eine ID aus dem Raumnamen vor (`sensor.flur_valve_4`).
+
+**Annahmen (nicht belegt)**
+- Ausgangsnummern sind je Raum eindeutig und eine Etage hat nur einen Ausgangstyp: belegt nur für ein
+  Gateway je Etage; mehrere Gateways auf einer Etage sind ungetestet.
+- „Heizt“ ist nur für den Heizbetrieb belegt. Was `outs` im Kühlbetrieb meldet, ist unbekannt; ein
+  offener Ausgang würde auch dann „Heizt“ anzeigen.
+- Rücklauffühler markiert `temps` nicht. Als Rücklauf gilt jeder Fühler eines geregelten Raums, der
+  weder Raumfühler noch 1-Wire-Feuchte ist; das deckt sich mit `rltemps` für alle 9 aufgezeichneten
+  Räume einer Anlage. Ein virtueller oder zweiter Raumfühler erschiene ebenfalls als „Rücklauf“.
+- Relais-Werte sind nur mit einer synthetischen Fixture geprüft.
+
+**Bekannte Grenzen**
+- Die Geräte-Kennung der offiziellen Integration enthält weder Host noch Haus. Bei mehreren
+  Mini-Servern kann deshalb auch ein einzelner Treffer das Gerät der falschen Anlage sein, auch
+  wenn von zwei Einträgen einer deaktiviert wird und nur noch das Gerät des anderen zählt.
+- Fehlt ein Raum in der Antwort, während sein offizielles Gerät entfernt oder deaktiviert wird, und
+  gibt es noch kein eigenes Gerät, ziehen seine Entitäten erst beim nächsten Neuladen oder bei der
+  nächsten Änderung eines offiziellen Geräts um.
+- Wechselt ein Raum in Controme die Etage, entstehen neue Entitäten (die Etage steckt in der Unique
+  ID); die alten bleiben als nicht verfügbar stehen.
+- Ein nicht numerischer Ausgangswert gilt als fehlend: Das Ventil ist nicht verfügbar, der Mittelwert
+  läuft über die übrigen Ausgänge.
+- „Letzte Übertragung“ ist leer, solange der Fühler keinen aktuellen Wert hat; das Merken des letzten
+  Zeitpunkts (Abschnitt 9) fehlt noch.
+- Die automatische Typ-Erkennung wird noch nicht gespeichert: Sie beginnt nach jedem Neustart und jedem
+  Neuladen (auch nach geänderten Optionen) neu. Log-Hinweis und Reparaturhinweis aus 5a fehlen noch.
+- Ein getauschter Rücklauffühler hat eine neue ID und wird eine neue Entität; die alte bleibt als nicht
+  verfügbar stehen und lässt sich in HA löschen.
+- Zwei Mini-Server mit gleichen Haus-, Etagen- und Raum-IDs ergäben gleiche Unique IDs; HA lehnt die
+  zweite Entität dann ab.
+- Ein in Controme gelöschter Raum bleibt in den Optionen gewählt; seine Entitäten sind nicht verfügbar
+  und lassen sich in HA löschen.
 
 ---
 
@@ -284,8 +350,8 @@ Eigene Anlage:
 - Gateway OG: Schlafzimmer 1, Gästezimmer 2, Kinderzimmer 3, Bad 4
 - Gateway EG: Küche 1, Wohnzimmer 2+3, Flur 4, Gästeklo 5
 
-Die Ventil-Sensoren je Ausgang bleiben am **Raum**-Gerät (dort sucht man sie); im Namen bzw. Attribut
-steht das Gateway (z. B. „Ventil EG-2“). Hinweise im Reparaturbereich nennen ebenfalls das Gateway.
+Die Ventil-Sensoren je Ausgang bleiben am **Raum**-Gerät (dort sucht man sie) und heißen „Ventil
+Ausgang 2“. Die Nummer ist im Raum eindeutig, solange ihn nur ein Gateway versorgt (siehe 5b). Hinweise im Reparaturbereich nennen ebenfalls das Gateway.
 
 ---
 

@@ -17,7 +17,7 @@ custom_components/controme_insights/
                      requirements ["aiocontrome==X.Y.Z"], version, codeowners, documentation, issue_tracker
   const.py
   coordinator.py     one DataUpdateCoordinator per source (see CLAUDE.md for intervals)
-  entity.py          base entity: device_info resolution (official room device or own device)
+  entity.py          base entity: device resolution (official room device or own device)
   config_flow.py     ConfigFlow + OptionsFlow (steps: connection, rooms, system sensors, gateways, writes)
   sensor.py  binary_sensor.py  number.py
   services.py + services.yaml   boost / set_room_offset / clear_room_offset (only if writes enabled)
@@ -44,8 +44,12 @@ hacs.json
 - `EntityCategory.DIAGNOSTIC` for diagnostic entities; `entity_registry_enabled_default=False` where
   the spec says "aus".
 - Availability: an entity is unavailable only if *its* coordinator failed.
-- Devices: room entities attach via `identifiers={("controme", f"room_{room_id}")}` if that device
-  exists in the device registry, else own device `("controme_insights", f"{entry_id}_room_{room_id}")`.
+- Devices: since HA 2026.8 a device is owned by exactly one config entry. Never pass the official
+  identifier `("controme", f"room_{room_id}")` in `device_info` (this creates a second device). Look
+  the device up per config entry of domain `controme` (`async_get_device_by_identifier`) and set
+  `entity.device_entry`; if there is none or more than one, use the own device
+  `("controme_insights", f"{entry_id}_room_{room_id}")` via `device_info`. Do not use
+  `async_get_device`, `config_entries` or `primary_config_entry` (deprecated).
   Gateway devices `("controme_insights", f"{entry_id}_gw_{floor_id}")` with `via_device_id` → house device.
 - Entity IDs must not start with `controme_` (see CLAUDE.md) – device names drive entity IDs.
 - Writes (API offset, boost, quickui) only when enabled in options; auto-renew the room offset every

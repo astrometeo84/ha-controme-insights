@@ -176,5 +176,49 @@
         "unknown": "Anbindung unbekannt"
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "heating": {
+        "name": "Heizt",
+        "state": {
+          "off": "Heizt nicht",
+          "on": "Heizt"
+        }
+      }
+    },
+    "sensor": {
+      "open_outputs": {
+        "name": "Anteil offener Ausgänge"
+      },
+      "return_flow": {
+        "name": "Rücklauf {sensor}",
+        "state_attributes": {
+          "connection": {
+            "name": "Anbindung",
+            "state": {
+              "onewire_temperature": "1-Wire",
+              "onewire_humidity": "1-Wire-Feuchte",
+              "radio_room_controller": "Funk-Raumcontroller",
+              "radio_sensor": "Funkfühler",
+              "virtual": "virtuell / Fremdsystem",
+              "unknown": "Anbindung unbekannt"
+            }
+          },
+          "last_transmission": {
+            "name": "Letzte Übertragung"
+          },
+          "sensor_id": {
+            "name": "Fühler-ID"
+          }
+        }
+      },
+      "valve_opening": {
+        "name": "Ventilöffnung"
+      },
+      "valve_output": {
+        "name": "Ventil Ausgang {output}"
+      }
+    }
   }
 }
