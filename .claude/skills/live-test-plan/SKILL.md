@@ -53,8 +53,8 @@ Rules for commands:
 - Only `get/json/v1/…` and `set/json/v1/…`, with trailing slash. Never the internal `/api/v1/…`.
 - Never put credentials in a command. The script asks for them (password hidden) or reads them
   from a vault. Reads send no credentials unless `-Auth` is given. `-Prompt` forces the question
-  (e.g. for a wrong password), but only together with `-Auth` or `-Write`; on a plain read it is
-  silently ignored and the test would prove nothing.
+  (e.g. for a wrong password). `-Prompt` and `-SaveToVault` need `-Auth` or `-Write`; on a plain
+  read the script stops with a message and sends nothing.
 - Use a new, neutral file name per step (`rd_before.json`): `compare_live.py` prints file names.
   Do not use `-Force`; an existing file stops the script and protects earlier results.
 - Unexpected status, HTML instead of JSON or a `curl.exe` error: stop, do not retry blindly.
@@ -120,12 +120,22 @@ the differences and changed numbers; texts only as "Text unterschiedlich".
 
 - **The output of `compare_live.py` is enough for the chat.** Never paste or upload raw responses,
   header files or anything else from `temp`.
-- From `controme-get.ps1` report only the lines `Status`, `Typ` and `Größe`. Its other output can
-  contain the address (`-Write`, curl errors, "Ungültige Adresse") and local paths. If the call
-  fails, report only the curl error number.
-- Keys that look like field names are printed in clear text. No recorded fixture has a name as
-  key, but for responses of unknown shape (`vtr/`, `wetter_pro/` with data) the maintainer reads
-  the output before sharing it.
+- From `controme-get.ps1` report only the lines `Status`, `Typ` and `Größe`. The script itself
+  prints neither the address nor full local paths, but this rule stays: other output (field values
+  of a write call, the PowerShell prompt) is not needed, and errors that PowerShell reports before
+  the script starts (mistyped parameter) can contain both. If the call fails, report only the curl
+  error number, or the line `Abbruch: …` if there is none.
+- Only known field names (`KNOWN_KEYS` in `compare_live.py`) are printed in clear text. Every other
+  key appears as a short hash such as `<313583>`: always keys with digits or spaces (output
+  numbers, `Relative Luftfeuchte`), and new keys in responses of unknown shape (`vtr/`,
+  `wetter_pro/` with data) or after firmware updates.
+- **Hash in a relevant path:** the maintainer looks the key up locally, by following the printed
+  path in the raw file in `temp`. If several keys on that level are hashed, this prints the hash
+  of a candidate (first 6 hex digits of the SHA-256 of the key):
+  `python -c "import hashlib; print(hashlib.sha256(input('Key: ').encode()).hexdigest()[:6])"`.
+  The maintainer tells Claude the key only if it is a field name. If it is a name or an identifier
+  (room, person, MAC, sensor ID), they only say that. Claude then adds a confirmed field name to
+  `KNOWN_KEYS`, in a normal PR.
 - Measurements and timestamps always differ between two queries. Name the keys that must
   **not** differ, e.g. `setpoint` and `isTemporaryMode` (no scheduled scene change between the
   queries) and `offsets/api`. Never `offsets` as a whole: sources such as `Wetter` and `FPS` change

@@ -64,24 +64,30 @@ uv run python scripts/shared_sync.py --other ../aiocontrome --apply
 
 `--apply` never deletes, commits or pushes. For `ONLY THERE` it prints a note; decide by
 hand whether the file should be added here or removed there. `--apply` refuses to run if
-the other repository has uncommitted changes or has `main` checked out, and it never writes
-through a symlink or outside the other repository.
+the other repository has uncommitted changes or has `main` checked out. It never writes to a
+symlinked file or outside the other repository (symlinked folders: see "Known limits").
 
 **The source for `--apply` is a committed state.** `--apply` also refuses to run (exit `2`,
 before anything is copied) if
 
 - a selected shared file in **this** repository is modified, staged, untracked or deleted
   without committing (only the shared files are checked; other changes here do not matter),
-- a selected shared file in this repository is a symlink or lies below a symlinked folder.
+- a selected shared file in this repository is a symlink, or lies below a symlinked folder whose
+  target is outside this repository.
 
 Both checks cover every selected shared file, also those that would not be copied, and
 always `.claude/shared-files.txt` itself, even if no pattern matches it. So
 commit the shared files here first, then sync. The report and `--diff` work on the working
 tree as before and are not affected by these checks.
 
-Known limit: the check relies on `git status`. Files marked `--assume-unchanged` or
-`--skip-worktree` look clean even if the working tree differs; do not use these flags on
-shared files.
+Known limits:
+
+- The check for uncommitted changes relies on `git status`. Files marked `--assume-unchanged` or
+  `--skip-worktree` look clean even if the working tree differs; do not use these flags on
+  shared files.
+- A symlinked **folder** is only detected if its target is outside the repository concerned
+  (source or other repository). A folder symlink that points inside the same repository is not
+  detected; do not use symlinked folders for shared files.
 
 Files that git lists but that were deleted without committing count as not present.
 Ignored files (`.gitignore`) never count; untracked, not ignored files do.
