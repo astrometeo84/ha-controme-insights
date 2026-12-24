@@ -215,7 +215,7 @@ Was `outs` bedeutet, hängt von der Hardware ab (siehe flame4ever #33):
 - Eigene Anlage: FBH-Gateway PRO 0–10 V (bestätigt), meldet 12 und 29.
 - Unique IDs der Ausgangs-Sensoren enthalten die Etage (`{haus}_{etage}_{raum}_valve_{ausgang}`),
   da Ausgangsnummern sich zwischen Etagen wiederholen.
-- „Heizt“ (Ausgang > 0) ist bei beiden Typen korrekt.
+- „Heizt“ (Ausgang > 0) hängt nicht vom Ausgangstyp ab; belegt nur für den Heizbetrieb (siehe 5b).
 - Logik liegt in `aiocontrome`, damit andere Integrationen (flame4ever) sie mitnutzen können.
 
 ### 5b. Ist-Stand der Raum-Entitäten
@@ -264,7 +264,11 @@ Umgesetzt: Ventil je Ausgang, Ventilöffnung, Heizt, Rücklauf. Die übrigen Ent
 
 **Bekannte Grenzen**
 - Die Geräte-Kennung der offiziellen Integration enthält weder Host noch Haus. Bei mehreren
-  Mini-Servern kann deshalb auch ein einzelner Treffer das Gerät der falschen Anlage sein.
+  Mini-Servern kann deshalb auch ein einzelner Treffer das Gerät der falschen Anlage sein, auch
+  wenn von zwei Einträgen einer deaktiviert wird und nur noch das Gerät des anderen zählt.
+- Fehlt ein Raum in der Antwort, während sein offizielles Gerät entfernt oder deaktiviert wird, und
+  gibt es noch kein eigenes Gerät, ziehen seine Entitäten erst beim nächsten Neuladen oder bei der
+  nächsten Änderung eines offiziellen Geräts um.
 - Wechselt ein Raum in Controme die Etage, entstehen neue Entitäten (die Etage steckt in der Unique
   ID); die alten bleiben als nicht verfügbar stehen.
 - Ein nicht numerischer Ausgangswert gilt als fehlend: Das Ventil ist nicht verfügbar, der Mittelwert

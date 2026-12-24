@@ -34,7 +34,8 @@ Known limits:
   nor a 1-Wire humidity sensor counts as one.
 - Output numbers are only known to be unique with one gateway per floor.
 - The official devices carry only the room ID. With several Mini-Servers, entities can end up on the
-  room device of the wrong one.
+  room device of the wrong one, also when one of two official entries is disabled.
+- Relay values are only tested with synthetic data.
 - A room moved to another floor in Controme gets new entities; the old ones stay unavailable.
 - A replaced return-flow sensor has a new ID and becomes a new entity; the old one stays
   unavailable and can be deleted in Home Assistant.
