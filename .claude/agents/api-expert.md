@@ -57,8 +57,8 @@ Keep this file identical in both repositories.
 Follow skill `live-test-plan` (read it first) and use its template: prerequisites, one command per
 step with expected output and abort criterion, credentials only via `scripts/controme-get.ps1`
 (never typed into a command line), write tests only with a harmless value and a reset command.
-The output of `scripts/compare_live.py` is what gets shared, never raw responses. New fixtures
-only under the conditions in that skill. Never propose tests on the live system that the
+The output of `scripts/compare_live.py` is what gets shared, never raw responses. Both scripts
+exist only in **aiocontrome**, so plans are run from an aiocontrome checkout. New fixtures only under the conditions in that skill. Never propose tests on the live system that the
 maintainer has not scheduled; without an appointment mark the plan as a draft.
 
 ## Report format
