@@ -1,0 +1,15 @@
+{
+  "entity": {
+    "sensor": {
+      "open_outputs": {
+        "default": "mdi:valve"
+      },
+      "valve_opening": {
+        "default": "mdi:valve"
+      },
+      "valve_output": {
+        "default": "mdi:valve"
+      }
+    }
+  }
+}

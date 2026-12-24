@@ -9,6 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- First entities, per selected room: valve position per output, valve opening (mean; on relay
+  floors share of open outputs), heating, and one temperature per return-flow sensor. The gateway
+  types from the options are used. New outputs and sensors appear without a reload.
+- Room entities use the room device of the official Controme integration, also if it is installed
+  later, and an own room device otherwise. The official device is not changed.
+- Deselecting a room in the options removes its entities. Rooms, outputs or sensors that are
+  missing in an answer are only unavailable.
 - Reconfigure flow: change the address (e.g. after an IP address change) and credentials of an
   entry. The password is always entered again and checked against the device. As the API
   reports no serial number, at least one of the selected rooms must exist at the new address
@@ -34,6 +41,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Options: selected rooms that Controme currently does not report stay selected when saving.
 - Requires `aiocontrome` 0.3.0.
 - Setup, reauth and reconfigure verify the credentials with `verify_credentials()` and fail
   closed: rejected → `invalid_auth`, not reachable → `cannot_connect`, any unexpected answer →

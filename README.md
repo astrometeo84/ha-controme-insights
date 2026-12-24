@@ -8,6 +8,33 @@ FPS blocks, system sensors and transmission monitoring.
 
 Not affiliated with Controme GmbH. License: GPL-3.0.
 
+## Entities
+
+For every room selected in the options:
+
+| Entity | Type | Content |
+|---|---|---|
+| Valve output N | sensor, % | position of one output; relay outputs show 0 or 100 % |
+| Valve opening | sensor, % | mean of the room's outputs; on relay floors "Share of open outputs" |
+| Heating | binary sensor | on while any output is open |
+| Return flow … | sensor, °C | one per return-flow sensor; attributes: sensor ID, connection, last transmission |
+
+The entities belong to the room device of the official Controme integration. Without it, Controme
+Insights creates its own room devices; if the official integration is installed or removed later,
+the entities move and keep their entity IDs.
+
+Known limits:
+
+- With the gateway type "Detect automatically", valve values are unknown until a value above 1 was
+  reported. The detection is not stored yet and starts again after every restart or reload. Set the
+  type in the options to avoid this.
+- A replaced return-flow sensor has a new ID and becomes a new entity; the old one stays
+  unavailable and can be deleted in Home Assistant.
+- Entities are removed only if their room is deselected in the options. A room deleted in Controme
+  stays selected; its entities are unavailable and can be deleted in Home Assistant.
+- Two Mini-Servers with the same house, floor and room IDs would produce the same unique IDs; Home
+  Assistant rejects the second entity.
+
 ## Requirements
 
 - A Controme Smart-Heat system with the local JSON API enabled.

@@ -111,6 +111,19 @@ async def test_rooms(
     assert config_entry.options == {**ENTRY_OPTIONS, CONF_ROOMS: [19, 26]}
 
 
+async def test_rooms_keep_selected_rooms_missing_in_the_answer(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    # Room 24 (floor 8) is not reported, so it is not offered: saving must not deselect it.
+    temps = [floor for floor in load_fixture("temps.json") if floor["id"] != 8]
+    mock_client.get_house.return_value = parse_temps(temps, house_id=1, tz=TZ)
+    await _setup(hass, config_entry)
+    result = await _open(hass, config_entry, "rooms")
+    assert "24" not in _default(result, CONF_ROOMS)
+    await _finish(hass, config_entry, result, {CONF_ROOMS: ["19"]})
+    assert config_entry.options[CONF_ROOMS] == [19, 24]
+
+
 async def test_rooms_drop_unknown_ids_and_default_without_option(
     hass: HomeAssistant, mock_client: MagicMock
 ) -> None:

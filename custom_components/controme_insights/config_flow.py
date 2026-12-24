@@ -592,7 +592,11 @@ class ContromeInsightsOptionsFlow(OptionsFlowWithReload):
     async def async_step_rooms(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Rooms that get entities."""
         if user_input is not None:
-            return self._save({CONF_ROOMS: _ints(user_input[CONF_ROOMS])})
+            # Rooms missing in the current answer were not offered: they stay selected, because
+            # deselecting a room removes its entities.
+            known = {room.id for room in self._discovery.house.rooms}
+            missing = [r for r in self.config_entry.options.get(CONF_ROOMS, ()) if r not in known]
+            return self._save({CONF_ROOMS: [*_ints(user_input[CONF_ROOMS]), *missing]})
         selected = self.config_entry.options.get(CONF_ROOMS, self._discovery.default_rooms())
         return self.async_show_form(
             step_id="rooms", data_schema=_rooms_schema(self._discovery, selected)

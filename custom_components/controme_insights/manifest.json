@@ -1,6 +1,7 @@
 {
   "domain": "controme_insights",
   "name": "Controme Insights",
+  "after_dependencies": ["controme"],
   "codeowners": ["@astrometeo84"],
   "config_flow": true,
   "documentation": "https://github.com/astrometeo84/ha-controme-insights",

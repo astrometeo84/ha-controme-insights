@@ -30,8 +30,10 @@ Lizenz: GPL-3.0. **Die verbindliche Spezifikation ist `docs/ENTWURF.md`.**
 - `entry.runtime_data`, `has_entity_name = True`, `translation_key` für alle Namen.
 - Unique IDs: `{haus}_{etage}_{raum}_{schlüssel}` (flame4ever-kompatibel), Ausgänge
   `{haus}_{etage}_{raum}_valve_{ausgang}`.
-- Raum-Entitäten an Geräte mit `identifiers={("controme", f"room_{id}")}` hängen (Gerät der
-  offiziellen Integration); existiert es nicht, eigenes Gerät mit eigener Kennung anlegen.
+- Raum-Entitäten an das Gerät der offiziellen Integration hängen (Kennung `("controme", "room_<ID>")`):
+  je Config Entry der Domain `controme` suchen und `entity.device_entry` setzen, **nie** diese Kennung
+  in `device_info` (seit HA 2026.8 gehört ein Gerät genau einem Config Entry; es entstünde ein zweites).
+  Existiert es nicht oder ist es mehrdeutig, eigenes Gerät mit eigener Kennung anlegen.
 - **Entitäts-IDs dürfen nicht mit `controme_` beginnen** (NOVA-Plugin blendet `sensor.controme_*`
   aus). Haus-Gerät heißt „Heizung“, Gateways „Gateway <Etage>“.
 - Config Flow + Options Flow wie in `docs/ENTWURF.md` Abschnitt 4 (Räume, System-Fühler,

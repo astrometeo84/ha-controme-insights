@@ -2,17 +2,43 @@
 
 from __future__ import annotations
 
-from aiocontrome import ContromeAuthError, ContromeClient, ContromeError
+from collections.abc import Mapping
+from typing import Any
+
+from aiocontrome import ContromeAuthError, ContromeClient, ContromeError, OutputType
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_HOUSE_ID, FAST_INTERVAL, SLOW_INTERVAL
+from .const import (
+    CONF_GATEWAYS,
+    CONF_HOUSE_ID,
+    FAST_INTERVAL,
+    GATEWAY_FLOORS,
+    GATEWAY_TYPE,
+    GATEWAY_TYPE_AUTO,
+    SLOW_INTERVAL,
+)
 from .coordinator import ContromeConfigEntry, ContromeCoordinator, ContromeRuntimeData
+from .entity import (
+    async_sync_room_devices,
+    async_track_official_devices,
+    async_warn_ambiguous_devices,
+)
 
-PLATFORMS: list[Platform] = []
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+
+
+def _output_types(options: Mapping[str, Any]) -> dict[int, OutputType]:
+    """Configured output type per floor; "auto" is left to the detection of the client."""
+    return {
+        floor_id: OutputType(gateway[GATEWAY_TYPE])
+        for gateway in options.get(CONF_GATEWAYS, ())
+        if gateway[GATEWAY_TYPE] != GATEWAY_TYPE_AUTO
+        for floor_id in gateway[GATEWAY_FLOORS]
+    }
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> bool:
@@ -28,6 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
         house_id=entry.data[CONF_HOUSE_ID],
         username=entry.data[CONF_USERNAME],
         password=entry.data[CONF_PASSWORD],
+        output_types=_output_types(entry.options),
     )
     try:
         info = await client.get_info()
@@ -70,6 +97,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
         await optional.async_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # After the platforms: only then an own device that lost all its entities is really empty.
+    async_sync_room_devices(hass, entry)
+    async_warn_ambiguous_devices(hass, entry)
+    async_track_official_devices(hass, entry)
     return True
 
 
