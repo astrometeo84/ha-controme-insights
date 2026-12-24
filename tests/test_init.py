@@ -69,6 +69,26 @@ async def test_required_source_failure_retries_setup(
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_failed_setup_keeps_no_stale_runtime_data(
+    hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry
+) -> None:
+    # Attempt 1 fails after the client was created. If attempt 2 (e.g. with a new address) fails
+    # before that, the client of attempt 1 must not survive.
+    mock_client.get_house.side_effect = ContromeConnectionError("Timeout")
+    await _setup(hass, config_entry)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert hasattr(config_entry, "runtime_data")
+
+    mock_client.get_info.side_effect = ContromeConnectionError("Timeout")
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hasattr(config_entry, "runtime_data")
+
+    # Unloading works in this state, too.
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+
 @pytest.mark.parametrize("method", ["get_room_details", "get_upcoming_offsets", "get_fps"])
 async def test_optional_source_failure_keeps_entry_loaded(
     hass: HomeAssistant, mock_client: MagicMock, config_entry: MockConfigEntry, method: str

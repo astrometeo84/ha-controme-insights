@@ -420,9 +420,33 @@ denselben Regeln in allen Textwerten durch `**REDACTED**` ersetzt; ein leerer bl
 keiner gesetzt ist), und heißt ein Raum genauso, gilt im Fließtext „Raum <ID>“. Lesbar bleiben, soweit
 kein Raum- oder Hausname darin steht: Etagen-, Szenen-, Gateway- und FPS-Namen, Fühlerbeschreibungen
 und FPS-Texte. Bekannte Grenzen: Zusammensetzungen („Badheizung“), Kurzformen („gaeste_rl“), frühere
-Raumnamen und reine Zahlen als Name (außer im Namensfeld) werden nicht erkannt.
-**Folgt mit den Entitäten:** Rohantworten über `client.get_raw()` (zeigen auch Schlüssel, die der
-Parser verwirft) und Fehlerzähler.
+Raumnamen und Namen nur aus Ziffern und Trennzeichen („10/30“; außer im Namensfeld) werden nicht erkannt.
+**Rohantworten** (Abschnitt `raw`): `info`, `temps`, `outs`, `room_details`, `upcomingoffsets` und `fps`
+werden erst beim Download über `client.get_raw()` geholt, nacheinander, nur lesend und ohne
+Zwischenspeicher. Sie zeigen auch Schlüssel, die der Parser verwirft, und Antworten, an denen er
+scheitert. Eine gescheiterte Abfrage steht als `{"error": "<Typ>: <Text>"}` da; die übrigen laufen
+weiter, ohne Reauth und ohne Wirkung auf Coordinators und Fehlerzähler. Antwortet die Anlage gar nicht,
+dauert der Download bis zu rund 60 s (6 × 10 s Timeout). `vtr/` und `wetter_pro/` fehlen, weil ihre
+Struktur mit Daten unbekannt ist und damit auch, was zu schwärzen wäre.
+Die Rohdaten laufen im selben `redact()`-Aufruf wie Options, Info und Daten; Host und Zugangsdaten
+werden vorher aus den Textwerten von allen vieren entfernt. Raum- und Hausnamen werden zusätzlich aus den
+Rohantworten gesammelt (`hausname`, `roomName` und `name` in `raeume`, in beliebiger Tiefe), damit sie auch
+bei gescheitertem Parser und unerwarteter Hülle fehlen. Ist eine Antwort kein gültiges JSON, entfällt der
+Antwortauszug im Fehlertext, denn daraus lassen sich keine Namen sammeln. Namensfelder der Räume: „Raum <ID>“ mit der eigenen ID; ohne gültige ID `**REDACTED**` (im
+Fließtext „Raum <ID>“, wenn eine andere Quelle die ID kennt).
+Weitere bekannte Grenzen: **kodierte oder abgeschnittene Namen in Fehlertexten** (`K\u00fcche`,
+„Schlafz…“) und **unbekannte Namen in Teilen, die bisher nur leer aufgezeichnet sind** (`regelungs` in
+`upcomingoffsets`, `variables_details.sensors` in `fps`, `heatingLoops`, `sensors` und
+`unassignedReturnSensors` in `room_details`), werden nicht erkannt. Ebenso wenig erkannt werden Namen, die
+keine Quelle kennt, im Antwortauszug eines HTTP-Fehlers (`HTTP 500: …`) und in Antworten, deren Räume nicht
+an `raeume` oder `roomName` zu erkennen sind. IDs, MACs, IP-Adressen und bekannte Namen werden überall
+ersetzt.
+**Fehlerzähler** je Coordinator: `error_count` (seit dem Laden des Eintrags), `consecutive_errors`
+(Erfolg setzt auf 0) und `last_error_time` (UTC, bleibt nach einem Erfolg stehen). Jeder gescheiterte
+Abruf zählt, auch Auth-Fehler und unerwartete Ausnahmen, ein Abbruch nicht.
+**Gescheitertes Setup:** `runtime_data` wird vor dem ersten Abruf gesetzt, damit der Download auch
+gelingt, wenn `temps` oder `outs` beim Laden scheitern. Ob der Eintrag geladen ist, sagt deshalb nur
+`entry.state`. Scheitert schon `info`, ist kein Download möglich.
 
 ---
 

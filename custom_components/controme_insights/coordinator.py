@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from aiocontrome import (
     ContromeAuthError,
@@ -25,6 +25,7 @@ from homeassistant.helpers.update_coordinator import (
     TimestampDataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
@@ -53,10 +54,16 @@ type ContromeConfigEntry = ConfigEntry[ContromeRuntimeData]
 class ContromeCoordinator[T](TimestampDataUpdateCoordinator[T]):
     """Polls one endpoint. Its entities become unavailable only if this endpoint fails.
 
-    ``last_update_success_time`` is shown in the diagnostics.
+    ``last_update_success_time`` and the error counters are shown in the diagnostics.
     """
 
     config_entry: ContromeConfigEntry
+    error_count: int = 0
+    """Failed fetches since the entry was loaded."""
+    consecutive_errors: int = 0
+    """Failed fetches since the last successful one."""
+    last_error_time: datetime | None = None
+    """Time of the last failed fetch (UTC); a success does not reset it."""
 
     def __init__(
         self,
@@ -78,8 +85,20 @@ class ContromeCoordinator[T](TimestampDataUpdateCoordinator[T]):
 
     async def _async_update_data(self) -> T:
         try:
-            return await self._fetch()
+            return await self._fetch_counted()
         except ContromeAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except ContromeError as err:
             raise UpdateFailed(str(err)) from err
+
+    async def _fetch_counted(self) -> T:
+        """Fetch and count failures of any kind; a cancellation is none."""
+        try:
+            data = await self._fetch()
+        except Exception:
+            self.error_count += 1
+            self.consecutive_errors += 1
+            self.last_error_time = dt_util.utcnow()
+            raise
+        self.consecutive_errors = 0
+        return data

@@ -75,6 +75,16 @@ ENTRY_OPTIONS = {
 }
 
 
+RAW_FIXTURES = {
+    "info": "info.json",
+    "temps": "temps.json",
+    "outs": "outs_pro_a.json",
+    "room_details": "room_details_morning.json",
+    "upcomingoffsets": "upcomingoffsets.json",
+    "fps": "fps.json",
+}
+
+
 def load_fixture(name: str) -> Any:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
@@ -103,6 +113,7 @@ def mock_client() -> Generator[MagicMock]:
         return_value=parse_upcoming_offsets(load_fixture("upcomingoffsets.json"), TZ)
     )
     client.get_fps = AsyncMock(return_value=parse_fps(load_fixture("fps.json"), TZ))
+    client.get_raw = AsyncMock(side_effect=lambda name: load_fixture(RAW_FIXTURES[name]))
     with (
         patch("custom_components.controme_insights.ContromeClient", return_value=client),
         patch(
