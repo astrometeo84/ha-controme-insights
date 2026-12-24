@@ -17,6 +17,7 @@ from .entity import (
     ContromeRoomEntity,
     NewEntities,
     async_add_room_entities,
+    room_outputs,
     room_unique_id,
     selected_rooms,
 )
@@ -35,15 +36,17 @@ async def async_setup_entry(
 
 def _new_entities(entry: ContromeConfigEntry) -> NewEntities:
     data = entry.runtime_data
-    with_outputs = {output.room_id for output in data.outputs.data}
     for room in selected_rooms(entry):
-        if room.id in with_outputs:
+        if room_outputs(data.outputs.data, room):
             uid = room_unique_id(data.house.data.id, room.floor_id, room.id, KEY_HEATING)
             yield uid, partial(HeatingBinarySensor, data.outputs, room, uid)
 
 
 class HeatingBinarySensor(ContromeRoomEntity[tuple[Output, ...]], BinarySensorEntity):
-    """On while any output of the room is open; correct for every output type."""
+    """On while any output of the room is open, whatever the output type.
+
+    Only proven for heating: what ``outs/`` reports in cooling mode is unknown.
+    """
 
     _attr_translation_key = "heating"
     _attr_device_class = BinarySensorDeviceClass.HEAT
@@ -54,11 +57,11 @@ class HeatingBinarySensor(ContromeRoomEntity[tuple[Output, ...]], BinarySensorEn
         super().__init__(
             coordinator, room, unique_id, platform=Platform.BINARY_SENSOR, key=KEY_HEATING
         )
-        self._room_id = room.id
+        self._room = room
 
     @property
     def _values(self) -> list[float]:
-        return [o.raw_value for o in self.coordinator.data if o.room_id == self._room_id]
+        return [o.raw_value for o in room_outputs(self.coordinator.data, self._room)]
 
     @property
     def available(self) -> bool:

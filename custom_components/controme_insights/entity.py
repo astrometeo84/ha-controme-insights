@@ -13,7 +13,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
 
-from aiocontrome import Room
+from aiocontrome import Output, Room
 from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
@@ -61,13 +61,20 @@ def selected_rooms(entry: ContromeConfigEntry) -> Iterator[Room]:
     return (room for room in entry.runtime_data.house.data.rooms if room.id in selected)
 
 
+def room_outputs(outputs: Iterable[Output], room: Room) -> list[Output]:
+    """Outputs of a room on its floor (the floor is part of the unique IDs)."""
+    return [o for o in outputs if (o.floor_id, o.room_id) == (room.floor_id, room.id)]
+
+
 # --- Devices ----------------------------------------------------------------------------------
 
 
 def _official_devices(hass: HomeAssistant, room_id: int) -> list[dr.DeviceEntry]:
-    """Devices of the official integration for a room ID, one per Mini-Server at most.
+    """Usable devices of the official integration for a room ID, one per Mini-Server at most.
 
-    Identifiers are unique per config entry only, hence one lookup per entry.
+    Identifiers are unique per config entry only, hence one lookup per entry. Devices that are
+    disabled because their config entry is disabled do not count: Home Assistant would disable our
+    entities with them. A device disabled by the user counts, there this is the expected effect.
     """
     registry = dr.async_get(hass)
     identifier = (OFFICIAL_DOMAIN, f"room_{room_id}")
@@ -75,6 +82,7 @@ def _official_devices(hass: HomeAssistant, room_id: int) -> list[dr.DeviceEntry]
         device
         for entry in hass.config_entries.async_entries(OFFICIAL_DOMAIN)
         if (device := registry.async_get_device_by_identifier(identifier, entry.entry_id))
+        and device.disabled_by is not dr.DeviceEntryDisabler.CONFIG_ENTRY
     ]
 
 
@@ -109,6 +117,8 @@ def async_sync_room_devices(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
     - Entities of rooms deselected in the options are removed. A room, output or sensor that is
       merely missing in an answer never removes anything.
     - Entities (also disabled ones) move to the official room device, or back to an own device.
+    - Entities that were disabled only because of their device are enabled if the device they
+      belong to now is enabled. Those disabled by the user or by an integration stay disabled.
     - Own room devices without entities are removed.
 
     Only entities and devices of this config entry are changed.
@@ -135,8 +145,12 @@ def async_sync_room_devices(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
                 identifiers={_own_identifier(entry, room_id)},
                 name=names[room_id],
             )
-        if device is not None and device.id != entity.device_id:
+        if device is None:
+            continue
+        if device.id != entity.device_id:
             entities.async_update_entity(entity.entity_id, device_id=device.id)
+        if entity.disabled_by is er.RegistryEntryDisabler.DEVICE and not device.disabled:
+            entities.async_update_entity(entity.entity_id, disabled_by=None)
 
     own_prefix = f"{entry.entry_id}_room_"
     for own in dr.async_entries_for_config_entry(devices, entry.entry_id):
@@ -147,11 +161,13 @@ def async_sync_room_devices(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
 
 
 @callback
-def async_track_official_devices(hass: HomeAssistant, entry: ContromeConfigEntry) -> None:
-    """Attach the room entities again whenever the official integration's devices change.
+def async_setup_room_devices(hass: HomeAssistant, entry: ContromeConfigEntry) -> None:
+    """Sync the room devices now and whenever a device of the official integration changes.
 
-    Covers its installation or removal while this entry is loaded.
+    Covers that it is installed, removed, disabled or enabled while this entry is loaded. Changes
+    of our own devices and entities do not trigger a sync, so it cannot cause itself.
     """
+    ambiguous: set[int] = set()
 
     @callback
     def _is_official(event_data: dr.EventDeviceRegistryUpdatedData) -> bool:
@@ -165,23 +181,22 @@ def async_track_official_devices(hass: HomeAssistant, entry: ContromeConfigEntry
         return any(next(iter(identifier)) == OFFICIAL_DOMAIN for identifier in identifiers)
 
     @callback
-    def _sync(_event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+    def _sync(_event: Event[dr.EventDeviceRegistryUpdatedData] | None = None) -> None:
+        nonlocal ambiguous
         async_sync_room_devices(hass, entry)
+        rooms = {r.id for r in selected_rooms(entry) if len(_official_devices(hass, r.id)) > 1}
+        if rooms - ambiguous:
+            _LOGGER.warning(
+                "Several devices of the official Controme integration match the room IDs %s; "
+                "using separate room devices",
+                sorted(rooms),
+            )
+        ambiguous = rooms
 
     entry.async_on_unload(
         hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _sync, event_filter=_is_official)
     )
-
-
-@callback
-def async_warn_ambiguous_devices(hass: HomeAssistant, entry: ContromeConfigEntry) -> None:
-    """Log the rooms whose official device cannot be determined."""
-    if rooms := [r.id for r in selected_rooms(entry) if len(_official_devices(hass, r.id)) > 1]:
-        _LOGGER.warning(
-            "Several devices of the official Controme integration match the room IDs %s; "
-            "using separate room devices",
-            rooms,
-        )
+    _sync()
 
 
 # --- Entities ---------------------------------------------------------------------------------
@@ -242,3 +257,10 @@ class ContromeRoomEntity[T](CoordinatorEntity[ContromeCoordinator[T]]):
             if f"{prefix}_".startswith("controme_"):
                 prefix = f"room_{room.id}"
             self.entity_id = f"{platform}.{prefix}_{slugify(key)}"
+
+    async def async_added_to_hass(self) -> None:
+        """Leave the device to the registry from now on."""
+        await super().async_added_to_hass()
+        # Home Assistant adds the entity again when the user changes its entity ID. The device info
+        # would then move it back to the own device, even if it has moved to the official one.
+        self._attr_device_info = None

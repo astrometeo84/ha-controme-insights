@@ -96,14 +96,12 @@ EXPECTED = {
 
 
 @pytest.fixture(autouse=True)
-def no_problems_logged(caplog: pytest.LogCaptureFixture) -> Generator[None]:
-    """No test may log an error or a deprecation caused by the integration."""
+def no_duplicates_logged(caplog: pytest.LogCaptureFixture) -> Generator[None]:
+    """Home Assistant logs entities with a unique ID that is already in use."""
     yield
     for record in caplog.get_records("call"):
-        text = record.getMessage()
-        assert "deprecated" not in text
-        assert "already exists" not in text
-        assert not ("Detected that" in text and DOMAIN in text)
+        assert "unique ID" not in record.getMessage()
+        assert "already exists" not in record.getMessage()
 
 
 def outputs(name: str, types: dict[int, OutputType] | None = None) -> tuple[Output, ...]:
@@ -425,9 +423,39 @@ async def test_unload_stops_updates(
     assert config_entry.state is ConfigEntryState.NOT_LOADED
     for entity_id, _ in EXPECTED.values():
         assert state(hass, entity_id).state == STATE_UNAVAILABLE
-    # No listener is left that would add entities.
-    assert not data.house._listeners
-    assert not data.outputs._listeners
+    # Later data no longer add entities.
+    before = registered(hass, config_entry)
+    new = Output(6, 20, 9, 30, OutputType.POSITION)
+    data.outputs.async_set_updated_data((*data.outputs.data, new))
+    await hass.async_block_till_done()
+    assert registered(hass, config_entry) == before
+
+
+async def test_room_moved_to_another_floor(hass: HomeAssistant, mock_client: MagicMock) -> None:
+    entry = entry_with(**{CONF_ROOMS: [20]})
+    await setup(hass, entry)
+    old = registered(hass, entry)
+    moved = house()
+    flur = next(room for room in moved.rooms if room.id == 20)
+    mock_client.get_house.return_value = replace(
+        moved,
+        floors=tuple(
+            replace(
+                floor,
+                rooms=(*floor.rooms, replace(flur, floor_id=5))
+                if floor.id == 5
+                else tuple(room for room in floor.rooms if room.id != 20),
+            )
+            for floor in moved.floors
+        ),
+    )
+    mock_client.get_outputs.return_value = (Output(5, 20, 4, 30, OutputType.POSITION),)
+    await refresh(hass, entry)
+    # The floor is part of the unique ID: new entities, and the old ones report nothing.
+    current = registered(hass, entry)
+    assert set(current) == set(old) | {uid.replace("1_6_", "1_5_") for uid in old}
+    for uid, entity_id in current.items():
+        assert (state(hass, entity_id).state == STATE_UNAVAILABLE) is (uid in old)
 
 
 def test_missing_sensor_has_no_value_and_attributes(hass: HomeAssistant) -> None:

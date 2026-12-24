@@ -94,6 +94,17 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Allow loading custom_components/controme_insights in every test."""
 
 
+@pytest.fixture(autouse=True)
+def no_deprecated_usage(caplog: pytest.LogCaptureFixture) -> Generator[None]:
+    """No test may log a usage report of Home Assistant about this integration."""
+    yield
+    for record in caplog.get_records("call"):
+        text = record.getMessage()
+        if DOMAIN in text:
+            assert "Detected that" not in text
+            assert "deprecated" not in text
+
+
 @pytest.fixture
 def mock_client() -> Generator[MagicMock]:
     """Replace ``ContromeClient`` in the integration and in the config flow."""

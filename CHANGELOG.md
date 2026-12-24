@@ -13,7 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   floors share of open outputs), heating, and one temperature per return-flow sensor. The gateway
   types from the options are used. New outputs and sensors appear without a reload.
 - Room entities use the room device of the official Controme integration, also if it is installed
-  later, and an own room device otherwise. The official device is not changed.
+  later, and an own room device otherwise (also while the official integration is disabled). The
+  entities move while running and keep their IDs. The official device is not changed.
 - Deselecting a room in the options removes its entities. Rooms, outputs or sensors that are
   missing in an answer are only unavailable.
 - Reconfigure flow: change the address (e.g. after an IP address change) and credentials of an

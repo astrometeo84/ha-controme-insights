@@ -226,7 +226,7 @@ Umgesetzt: Ventil je Ausgang, Ventilöffnung, Heizt, Rücklauf. Die übrigen Ent
 |---|---|---|
 | Ventil Ausgang N | `valve_<N>` | unbekannt, solange der Ausgangstyp unbekannt ist |
 | Ventilöffnung / Anteil offener Ausgänge | `valve_opening` | Mittelwert der gemeldeten Ausgänge; unbekannt, sobald ein Typ unbekannt ist. Der Name folgt dem eingestellten Typ, die Entität bleibt dieselbe |
-| Heizt | `heating` | auch bei unbekanntem Typ |
+| Heizt | `heating` | an, sobald ein Ausgang > 0 meldet, auch bei unbekanntem Typ |
 | Rücklauf <Fühler> | `return_<Fühler-ID>` | Fühler-ID klein geschrieben, `:` → `_`; „letzte Übertragung“ wird nicht im Recorder gespeichert |
 
 - **Auswahl:** nur in den Optionen gewählte Räume. Räume ohne Ausgänge bekommen keine Ventil-Entitäten.
@@ -241,13 +241,36 @@ Umgesetzt: Ventil je Ausgang, Ventilöffnung, Heizt, Rücklauf. Die übrigen Ent
   Gesucht wird deshalb je Config Entry der Domain `controme`; das Gerät wird der Entität zugewiesen
   (`device_entry`) und nicht verändert. Bei mehreren Treffern (mehrere Mini-Server) wird nicht geraten:
   eigenes Gerät und Hinweis im Log.
+- **Deaktiviert:** Geräte, die über ihren Config Entry deaktiviert sind, zählen als nicht vorhanden;
+  sonst würde HA unsere Entitäten mit deaktivieren. Hat der Nutzer ein einzelnes Gerät deaktiviert,
+  gilt der HA-Standard (unsere Entitäten darauf sind mit deaktiviert). Hängt eine Entität danach an
+  einem aktiven Gerät, wird sie wieder aktiviert, aber nur, wenn das Gerät der Grund war
+  (`disabled_by = device`); vom Nutzer oder der Integration deaktivierte bleiben deaktiviert.
 - **Reihenfolge:** `after_dependencies: ["controme"]` lädt die offizielle Integration zuerst, falls sie
-  eingerichtet ist. Wird sie später installiert oder entfernt, ziehen die Entitäten (auch deaktivierte)
-  um und behalten ihre IDs. Ein eigenes Raum-Gerät verschwindet erst, wenn keine Entität mehr daran hängt.
+  eingerichtet ist. Wird sie später installiert, entfernt, deaktiviert oder aktiviert, ziehen die
+  Entitäten (auch deaktivierte) im laufenden Betrieb um und behalten ihre IDs. Ein eigenes Raum-Gerät verschwindet erst, wenn keine Entität mehr daran hängt.
 - **Entitäts-IDs** bildet HA aus Bereich, Gerät und Name. Beginnt der Name von Bereich oder Gerät mit
   „Controme“, gibt die Integration eine ID aus dem Raumnamen vor (`sensor.flur_valve_4`).
 
+**Annahmen (nicht belegt)**
+- Ausgangsnummern sind je Raum eindeutig und eine Etage hat nur einen Ausgangstyp: belegt nur für ein
+  Gateway je Etage; mehrere Gateways auf einer Etage sind ungetestet.
+- „Heizt“ ist nur für den Heizbetrieb belegt. Was `outs` im Kühlbetrieb meldet, ist unbekannt; ein
+  offener Ausgang würde auch dann „Heizt“ anzeigen.
+- Rücklauffühler markiert `temps` nicht. Als Rücklauf gilt jeder Fühler eines geregelten Raums, der
+  weder Raumfühler noch 1-Wire-Feuchte ist; das deckt sich mit `rltemps` für alle 9 aufgezeichneten
+  Räume einer Anlage. Ein virtueller oder zweiter Raumfühler erschiene ebenfalls als „Rücklauf“.
+- Relais-Werte sind nur mit einer synthetischen Fixture geprüft.
+
 **Bekannte Grenzen**
+- Die Geräte-Kennung der offiziellen Integration enthält weder Host noch Haus. Bei mehreren
+  Mini-Servern kann deshalb auch ein einzelner Treffer das Gerät der falschen Anlage sein.
+- Wechselt ein Raum in Controme die Etage, entstehen neue Entitäten (die Etage steckt in der Unique
+  ID); die alten bleiben als nicht verfügbar stehen.
+- Ein nicht numerischer Ausgangswert gilt als fehlend: Das Ventil ist nicht verfügbar, der Mittelwert
+  läuft über die übrigen Ausgänge.
+- „Letzte Übertragung“ ist leer, solange der Fühler keinen aktuellen Wert hat; das Merken des letzten
+  Zeitpunkts (Abschnitt 9) fehlt noch.
 - Die automatische Typ-Erkennung wird noch nicht gespeichert: Sie beginnt nach jedem Neustart und jedem
   Neuladen (auch nach geänderten Optionen) neu. Log-Hinweis und Reparaturhinweis aus 5a fehlen noch.
 - Ein getauschter Rücklauffühler hat eine neue ID und wird eine neue Entität; die alte bleibt als nicht
@@ -324,7 +347,7 @@ Eigene Anlage:
 - Gateway EG: Küche 1, Wohnzimmer 2+3, Flur 4, Gästeklo 5
 
 Die Ventil-Sensoren je Ausgang bleiben am **Raum**-Gerät (dort sucht man sie) und heißen „Ventil
-Ausgang 2“; die Nummer ist im Raum eindeutig. Hinweise im Reparaturbereich nennen ebenfalls das Gateway.
+Ausgang 2“. Die Nummer ist im Raum eindeutig, solange ihn nur ein Gateway versorgt (siehe 5b). Hinweise im Reparaturbereich nennen ebenfalls das Gateway.
 
 ---
 

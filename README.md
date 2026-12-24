@@ -20,14 +20,22 @@ For every room selected in the options:
 | Return flow … | sensor, °C | one per return-flow sensor; attributes: sensor ID, connection, last transmission |
 
 The entities belong to the room device of the official Controme integration. Without it, Controme
-Insights creates its own room devices; if the official integration is installed or removed later,
-the entities move and keep their entity IDs.
+Insights creates its own room devices; if the official integration is installed, removed, disabled or
+enabled later, the entities move and keep their entity IDs. If several of its devices match a room
+(several Mini-Servers), Controme Insights uses its own room device and logs a warning.
 
 Known limits:
 
 - With the gateway type "Detect automatically", valve values are unknown until a value above 1 was
   reported. The detection is not stored yet and starts again after every restart or reload. Set the
   type in the options to avoid this.
+- "Heating" is only proven for heating mode. What Controme reports while cooling is unknown.
+- Controme does not mark return-flow sensors: every sensor of a room that is neither its room sensor
+  nor a 1-Wire humidity sensor counts as one.
+- Output numbers are only known to be unique with one gateway per floor.
+- The official devices carry only the room ID. With several Mini-Servers, entities can end up on the
+  room device of the wrong one.
+- A room moved to another floor in Controme gets new entities; the old ones stay unavailable.
 - A replaced return-flow sensor has a new ID and becomes a new entity; the old one stays
   unavailable and can be deleted in Home Assistant.
 - Entities are removed only if their room is deselected in the options. A room deleted in Controme

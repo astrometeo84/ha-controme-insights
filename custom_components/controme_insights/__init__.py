@@ -22,11 +22,7 @@ from .const import (
     SLOW_INTERVAL,
 )
 from .coordinator import ContromeConfigEntry, ContromeCoordinator, ContromeRuntimeData
-from .entity import (
-    async_sync_room_devices,
-    async_track_official_devices,
-    async_warn_ambiguous_devices,
-)
+from .entity import async_setup_room_devices
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -98,9 +94,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ContromeConfigEntry) -> 
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # After the platforms: only then an own device that lost all its entities is really empty.
-    async_sync_room_devices(hass, entry)
-    async_warn_ambiguous_devices(hass, entry)
-    async_track_official_devices(hass, entry)
+    async_setup_room_devices(hass, entry)
     return True
 
 
